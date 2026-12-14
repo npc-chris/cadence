@@ -180,93 +180,8 @@ export default function TimetableScreen({
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={{ flexShrink: 1, minWidth: 100 }}>
+        <View style={styles.headerTopRow}>
           <Text style={[styles.title, { color: theme.ink }]}>Timetable</Text>
-        </View>
-
-        <View style={styles.headerRight}>
-          {onOpenGuide ? (
-            <Pressable
-              onPress={() => {
-                hapticLight();
-                onOpenGuide();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Timetable format guide"
-              style={({ pressed }) => [
-                styles.undoBtn,
-                {
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  transform: [{ scale: pressed ? 0.96 : 1 }],
-                },
-              ]}
-            >
-              <Ionicons name="help-circle-outline" size={17} color={theme.inkSecondary} />
-            </Pressable>
-          ) : null}
-          {onOpenSync ? (
-            <Pressable
-              onPress={() => {
-                hapticLight();
-                onOpenSync();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Sync with QR code"
-              style={({ pressed }) => [
-                styles.undoBtn,
-                {
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  transform: [{ scale: pressed ? 0.96 : 1 }],
-                },
-              ]}
-            >
-              <Ionicons name="qr-code-outline" size={16} color={theme.ink} />
-              <Text style={[styles.undoBtnText, { color: theme.ink }]}>Sync</Text>
-            </Pressable>
-          ) : null}
-
-          <Pressable
-            onPress={handleImportPress}
-            disabled={importing}
-            accessibilityRole="button"
-            accessibilityLabel="Import timetable document"
-            style={({ pressed }) => [
-              styles.undoBtn,
-              {
-                backgroundColor: theme.surface,
-                borderColor: theme.border,
-                opacity: importing ? 0.55 : 1,
-                transform: [{ scale: pressed ? 0.96 : 1 }],
-              },
-            ]}
-          >
-            <Ionicons name="document-attach-outline" size={16} color={theme.accent} />
-            <Text style={[styles.undoBtnText, { color: theme.ink }]}>
-              {importing ? 'Importing…' : 'Import'}
-            </Text>
-          </Pressable>
-
-          {canUndo ? (
-            <Pressable
-              onPress={handleUndo}
-              accessibilityRole="button"
-              accessibilityLabel="Undo last timetable change"
-              style={({ pressed }) => [
-                styles.undoBtn,
-                {
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  transform: [{ scale: pressed ? 0.96 : 1 }],
-                },
-              ]}
-            >
-              <Ionicons name="arrow-undo" size={16} color={theme.ink} />
-              <Text style={[styles.undoBtnText, { color: theme.ink }]}>Undo</Text>
-            </Pressable>
-          ) : null}
-
           <View
             style={[
               styles.segmented,
@@ -300,6 +215,95 @@ export default function TimetableScreen({
             })}
           </View>
         </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.headerActionsRow}
+        >
+          {onOpenGuide ? (
+            <Pressable
+              onPress={() => {
+                hapticLight();
+                onOpenGuide();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Timetable format guide"
+              style={({ pressed }) => [
+                styles.undoBtn,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="help-circle-outline" size={16} color={theme.inkSecondary} />
+              <Text style={[styles.undoBtnText, { color: theme.inkSecondary }]}>Guide</Text>
+            </Pressable>
+          ) : null}
+          {onOpenSync ? (
+            <Pressable
+              onPress={() => {
+                hapticLight();
+                onOpenSync();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Sync with QR code"
+              style={({ pressed }) => [
+                styles.undoBtn,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="qr-code-outline" size={15} color={theme.ink} />
+              <Text style={[styles.undoBtnText, { color: theme.ink }]}>Sync</Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            onPress={handleImportPress}
+            disabled={importing}
+            accessibilityRole="button"
+            accessibilityLabel="Import timetable document"
+            style={({ pressed }) => [
+              styles.undoBtn,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                opacity: importing ? 0.55 : 1,
+                transform: [{ scale: pressed ? 0.96 : 1 }],
+              },
+            ]}
+          >
+            <Ionicons name="document-attach-outline" size={15} color={theme.accent} />
+            <Text style={[styles.undoBtnText, { color: theme.ink }]}>
+              {importing ? 'Importing…' : 'Import'}
+            </Text>
+          </Pressable>
+
+          {canUndo ? (
+            <Pressable
+              onPress={handleUndo}
+              accessibilityRole="button"
+              accessibilityLabel="Undo last timetable change"
+              style={({ pressed }) => [
+                styles.undoBtn,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="arrow-undo" size={15} color={theme.ink} />
+              <Text style={[styles.undoBtnText, { color: theme.ink }]}>Undo</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
       </View>
 
       {/* Day Switcher Strip (shown in Day view) */}
@@ -816,13 +820,20 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
     paddingHorizontal: 18,
     paddingTop: 12,
     paddingBottom: 10,
+    gap: 10,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
   title: {

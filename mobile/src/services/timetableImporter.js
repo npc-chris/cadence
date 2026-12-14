@@ -484,7 +484,7 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
               newLabel: rawLabel,
               newCategorySlug: cat,
               newCategoryName: rawLabel,
-              notes: 'Imported from document',
+              notes: '',
               isFlexible,
               isKitchenOverride: cat.includes('kitchen'),
               reason: `Mapped ${DAYS[dayOfWeek].short} ${parsedRange.startTime}–${parsedRange.endTime}`,
@@ -523,7 +523,7 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
           newLabel: rawLabel,
           newCategorySlug: cat,
           newCategoryName: rawLabel,
-          notes: 'Imported from document',
+          notes: '',
           isFlexible,
           isKitchenOverride: cat.includes('kitchen'),
           reason: `Parsed ${DAYS[dayOfWeek].short} ${parsedRange.startTime}–${parsedRange.endTime}`,
@@ -614,7 +614,10 @@ function normalizeLlmProposedChanges(rawChanges, blocks) {
       newLabel: newLabel || formatCategoryDisplayName(cat),
       newCategorySlug: cat,
       newCategoryName: newLabel || formatCategoryDisplayName(cat),
-      notes: String(ch.notes || 'Imported from document').trim(),
+      notes:
+        ch.notes && String(ch.notes).trim().toLowerCase() !== 'imported from document'
+          ? String(ch.notes).trim()
+          : '',
       ...(typeof ch.isFlexible === 'boolean' ? { isFlexible: ch.isFlexible } : {}),
       isKitchenOverride: cat.includes('kitchen'),
       reason: String(ch.reason || `Imported ${DAYS[d].short} ${startTime}–${endTime}`).trim(),

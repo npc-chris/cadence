@@ -65,8 +65,9 @@ export default function QrSyncSheet({
   visible,
   initialToken = '',
   onClose,
-  blocks,
-  tasks,
+  blocks = [],
+  tasks = [],
+  categories = [],
   settings,
   onApplySync,
   onToast,
@@ -114,11 +115,12 @@ export default function QrSyncSheet({
       encodeSyncPayload({
         blocks,
         tasks,
+        categories,
         settings,
         includeApiKey,
         baseUrl,
       }),
-    [blocks, tasks, settings, includeApiKey, baseUrl]
+    [blocks, tasks, categories, settings, includeApiKey, baseUrl]
   );
 
   const handleCopy = async (text, label) => {

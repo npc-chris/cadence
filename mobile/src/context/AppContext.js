@@ -1313,7 +1313,10 @@ export function AppProvider({ children }) {
   const applySyncedWorkspace = useCallback(
     (decoded) => {
       if (!decoded || !decoded.ok) return { blockCount: 0, taskCount: 0 };
-      if (Array.isArray(decoded.blocks) && decoded.blocks.length === 84) {
+      if (Array.isArray(decoded.categories) && decoded.categories.length > 0) {
+        ensureCategoriesFromItems(decoded.categories);
+      }
+      if (Array.isArray(decoded.blocks) && decoded.blocks.length > 0) {
         ensureCategoriesFromItems(decoded.blocks);
         commitBlocksWithUndo(decoded.blocks, null);
       }

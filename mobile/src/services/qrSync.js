@@ -12,8 +12,10 @@
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate';
 import QRCode from 'qrcode';
 import {
-  VALID_CATEGORY_SLUGS,
+  SLOTS,
   createDefaultBlocks,
+  parseTimeToMinutes,
+  slugifyCategory,
 } from '../data/seed.js';
 
 export const DEFAULT_SYNC_BASE_URL =
@@ -76,6 +78,7 @@ function base64UrlToBytes(b64url) {
 export function encodeSyncPayload({
   blocks = [],
   tasks = [],
+  categories = [],
   settings = {},
   includeApiKey = false,
   baseUrl = DEFAULT_SYNC_BASE_URL,
@@ -87,18 +90,26 @@ export function encodeSyncPayload({
       blk.label !== 'Open' ||
       blk.categorySlug !== 'personal' ||
       Boolean(blk.notes) ||
-      Boolean(blk.isKitchenOverride);
+      Boolean(blk.isKitchenOverride) ||
+      typeof blk.slotIndex !== 'number';
     if (!isModified) continue;
     compactBlocks.push([
       blk.dayOfWeek,
-      blk.slotIndex,
+      typeof blk.slotIndex === 'number' ? blk.slotIndex : null,
       blk.label,
       blk.categorySlug,
       blk.notes || '',
       blk.isFlexible ? 1 : 0,
       blk.isKitchenOverride ? 1 : 0,
+      blk.startTime || null,
+      blk.endTime || null,
     ]);
   }
+
+  const compactCategories = (categories || [])
+    .filter((c) => c && c.slug && c.slug !== 'personal')
+    .slice(0, 40)
+    .map((c) => [c.slug, c.name || c.slug, c.color || '']);
 
   const compactTasks = (tasks || []).slice(0, 40).map((t) => [
     String(t.title || '').slice(0, 120),
@@ -129,6 +140,7 @@ export function encodeSyncPayload({
     t: Date.now(),
     b: compactBlocks,
     k: compactTasks,
+    c: compactCategories,
     s: compactSettings,
   };
 
@@ -195,38 +207,71 @@ export function decodeSyncPayload(rawInput) {
   );
 
   let appliedBlockCount = 0;
+  const extraCustomBlocks = [];
   if (Array.isArray(parsed.b)) {
-    for (const row of parsed.b) {
-      if (!Array.isArray(row) || row.length < 4) continue;
+    parsed.b.forEach((row, rowIdx) => {
+      if (!Array.isArray(row) || row.length < 4) return;
       const dayOfWeek = Number(row[0]);
-      const slotIndex = Number(row[1]);
-      if (
-        !Number.isInteger(dayOfWeek) ||
-        dayOfWeek < 0 ||
-        dayOfWeek > 6 ||
-        !Number.isInteger(slotIndex) ||
-        slotIndex < 0 ||
-        slotIndex > 11
-      ) {
-        continue;
+      if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) return;
+      const rawSlot = row[1];
+      const slotIndex =
+        rawSlot !== null && rawSlot !== undefined && Number.isInteger(Number(rawSlot))
+          ? Number(rawSlot)
+          : null;
+      const rawSlug = String(row[3] || '').trim();
+      const slug = rawSlug ? slugifyCategory(rawSlug) : 'personal';
+      const label = String(row[2] || 'Open').slice(0, 80);
+      const notes = String(row[4] || '').slice(0, 200);
+      const isFlexible = row[5] !== undefined ? Boolean(row[5]) : false;
+      const isKitchenOverride = row[6] !== undefined ? Boolean(row[6]) : false;
+      const startTime = typeof row[7] === 'string' && row[7] ? row[7] : null;
+      const endTime = typeof row[8] === 'string' && row[8] ? row[8] : null;
+
+      const canonicalSlot =
+        slotIndex !== null && slotIndex >= 0 && slotIndex <= 11 ? SLOTS[slotIndex] : null;
+      const isExactCanonical =
+        canonicalSlot &&
+        (!startTime || startTime === canonicalSlot.startTime) &&
+        (!endTime || endTime === canonicalSlot.endTime);
+
+      if (isExactCanonical) {
+        const existing = blockMap.get(`${dayOfWeek}-${slotIndex}`);
+        if (!existing) return;
+        existing.label = label;
+        existing.categorySlug = slug;
+        existing.notes = notes;
+        if (row[5] !== undefined) existing.isFlexible = isFlexible;
+        if (row[6] !== undefined) existing.isKitchenOverride = isKitchenOverride;
+        appliedBlockCount += 1;
+      } else if (startTime && endTime) {
+        const dur = Math.max(15, parseTimeToMinutes(endTime) - parseTimeToMinutes(startTime));
+        if (canonicalSlot) {
+          blockMap.delete(`${dayOfWeek}-${slotIndex}`);
+        }
+        extraCustomBlocks.push({
+          id: `sync-blk-${dayOfWeek}-${startTime.replace(':', '')}-${rowIdx}`,
+          dayOfWeek,
+          slotIndex,
+          startTime,
+          endTime,
+          durationMinutes: dur,
+          label,
+          categorySlug: slug,
+          notes,
+          isFlexible,
+          isKitchenOverride,
+        });
+        appliedBlockCount += 1;
       }
-      const existing = blockMap.get(`${dayOfWeek}-${slotIndex}`);
-      if (!existing) continue;
-      const slug = VALID_CATEGORY_SLUGS.has(row[3]) ? row[3] : 'personal';
-      existing.label = String(row[2] || 'Open').slice(0, 80);
-      existing.categorySlug = slug;
-      existing.notes = String(row[4] || '').slice(0, 200);
-      if (row[5] !== undefined) existing.isFlexible = Boolean(row[5]);
-      if (row[6] !== undefined) existing.isKitchenOverride = Boolean(row[6]);
-      appliedBlockCount += 1;
-    }
+    });
   }
 
   const tasks = [];
   if (Array.isArray(parsed.k)) {
     parsed.k.forEach((row, idx) => {
       if (!Array.isArray(row) || !row[0]) return;
-      const slug = VALID_CATEGORY_SLUGS.has(row[1]) ? row[1] : 'study';
+      const rawSlug = String(row[1] || '').trim();
+      const slug = rawSlug ? slugifyCategory(rawSlug) : 'study';
       const status = ['todo', 'in_progress', 'done'].includes(row[2])
         ? row[2]
         : 'todo';
@@ -275,10 +320,25 @@ export function decodeSyncPayload(rawInput) {
     }
   }
 
+  const decodedCategories = [];
+  if (Array.isArray(parsed.c)) {
+    parsed.c.forEach((row) => {
+      if (!Array.isArray(row) || !row[0]) return;
+      decodedCategories.push({
+        newCategorySlug: slugifyCategory(row[0]),
+        newCategoryName: String(row[1] || row[0]).slice(0, 48),
+        color: row[2] || null,
+      });
+    });
+  }
+
+  const allBlocks = [...Array.from(blockMap.values()), ...extraCustomBlocks];
+
   return {
     ok: true,
-    blocks: Array.from(blockMap.values()),
+    blocks: allBlocks,
     tasks,
+    categories: decodedCategories,
     settingsPatch,
     summary: {
       blockCount: appliedBlockCount,

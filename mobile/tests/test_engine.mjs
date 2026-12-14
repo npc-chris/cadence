@@ -2316,3 +2316,61 @@ test('synthesizeSpeechWithOpenRouter calls OpenRouter /audio/speech with fish-au
     globalThis.fetch = originalFetch;
   }
 });
+
+// ---------------------------------------------------------------------------
+// 9. QR Sync Custom Categories & Empty Import Notes
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload preserve custom categories and custom-timed blocks', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0] = {
+    ...blocks[0],
+    label: 'Algorithms Lecture',
+    categorySlug: 'algorithms',
+    notes: '',
+  };
+  blocks.push({
+    id: 'custom-run',
+    dayOfWeek: 0,
+    slotIndex: null,
+    startTime: '07:30',
+    endTime: '08:45',
+    durationMinutes: 75,
+    label: 'Morning Run',
+    categorySlug: 'fitness',
+    notes: '',
+    isFlexible: false,
+    isKitchenOverride: false,
+  });
+
+  const categories = [
+    { slug: 'personal', name: 'Open', color: '#9CA3AF' },
+    { slug: 'algorithms', name: 'Algorithms', color: '#2563EB' },
+    { slug: 'fitness', name: 'Fitness', color: '#16A34A' },
+  ];
+
+  const encoded = encodeSyncPayload({ blocks, tasks: [], categories, settings: {} });
+  const decoded = decodeSyncPayload(encoded.code);
+
+  assert.equal(decoded.ok, true);
+  assert.equal(decoded.categories.length, 2);
+  assert.equal(decoded.categories[0].newCategorySlug, 'algorithms');
+  assert.equal(decoded.categories[0].newCategoryName, 'Algorithms');
+  assert.equal(decoded.categories[0].color, '#2563EB');
+
+  const algoBlk = decoded.blocks.find((b) => b.dayOfWeek === 0 && b.slotIndex === 0);
+  assert.equal(algoBlk.categorySlug, 'algorithms');
+
+  const runBlk = decoded.blocks.find((b) => b.label === 'Morning Run');
+  assert.ok(runBlk);
+  assert.equal(runBlk.startTime, '07:30');
+  assert.equal(runBlk.endTime, '08:45');
+  assert.equal(runBlk.categorySlug, 'fitness');
+});
+
+test('parseOfflineTimetableText leaves imported block notes empty', () => {
+  const csv = ['Time,Mon,Tue', '9am - 10am,Study,'].join('\n');
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].notes, '');
+});

@@ -373,6 +373,7 @@ function CadenceShell() {
           }}
           blocks={blocks}
           tasks={tasks}
+          categories={categories}
           settings={settings}
           onApplySync={applySyncedWorkspace}
           onToast={showToast}
