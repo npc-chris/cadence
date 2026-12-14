@@ -56,7 +56,7 @@ export default function SettingsSheet({
     }
   }, [visible, settings?.apiKey]);
 
-  const currentModel = settings?.model || 'gemma-4-26b-a4b-it';
+  const currentModel = settings?.model || 'openrouter/free';
   const workMin = settings?.pomodoroWorkMin || 50;
   const breakMin = settings?.pomodoroBreakMin || 10;
 
@@ -81,7 +81,7 @@ export default function SettingsSheet({
       hapticError();
       setTestResult({
         ok: false,
-        message: 'Enter your Google AI Studio API key first.',
+        message: 'Enter your OpenRouter API key first.',
       });
       return;
     }
@@ -181,14 +181,15 @@ export default function SettingsSheet({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {/* Google AI Studio API Key */}
+            {/* OpenRouter API Key */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: theme.ink }]}>
-                Google AI Studio API Key
+                OpenRouter API Key
               </Text>
               <Text style={[styles.helperText, { color: theme.inkSecondary }]}>
-                Get a free API key at aistudio.google.com — stored securely on your
-                device and called only when you speak or trigger AI.
+                Get a free API key at openrouter.ai/keys — powers Fish Audio STT
+                (fish-audio/transcribe-2-pro:free) &amp; free text models. Stored
+                securely on your device.
               </Text>
 
               <View
@@ -203,7 +204,7 @@ export default function SettingsSheet({
                 <TextInput
                   value={draftKey}
                   onChangeText={setDraftKey}
-                  placeholder="AIzaSy…"
+                  placeholder="sk-or-v1-…"
                   placeholderTextColor={theme.inkMuted}
                   secureTextEntry={!showKey}
                   autoCapitalize="none"
@@ -293,10 +294,10 @@ export default function SettingsSheet({
               ) : null}
             </View>
 
-            {/* Gemma Model Picker */}
+            {/* OpenRouter Free Model Picker */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: theme.ink }]}>
-                Gemma Model
+                OpenRouter Model (Free Tier)
               </Text>
               <View style={styles.modelList}>
                 {GEMMA_MODELS.map((m) => {

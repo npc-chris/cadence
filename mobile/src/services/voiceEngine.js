@@ -14,7 +14,7 @@ import {
 } from 'expo-audio';
 import * as FileSystem from 'expo-file-system';
 import * as Speech from 'expo-speech';
-import { synthesizeSpeechWithAIStudio } from './gemmaStudio';
+import { isGoogleAIStudioKey, synthesizeSpeechWithAIStudio } from './gemmaStudio';
 
 let activeRecognition = null;
 let activeRecorder = null;
@@ -385,7 +385,7 @@ export async function speakReply(text, options = {}) {
   const voiceName = options?.voiceName || 'Kore';
   const ttsModel = options?.ttsModel || 'gemini-3.8-flash-tts';
 
-  if (apiKey) {
+  if (apiKey && isGoogleAIStudioKey(apiKey)) {
     try {
       const { audioBase64, mimeType } = await synthesizeSpeechWithAIStudio({
         apiKey,

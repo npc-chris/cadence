@@ -51,8 +51,8 @@ test('default 84-block timetable is clean Open slate with empty starter tasks an
   assert.equal(SLOTS.length, 12);
   assert.equal(CATEGORIES.length, 1);
   assert.equal(CATEGORIES[0].name, 'Open');
-  assert.equal(GEMMA_MODELS.length, 4);
-  assert.equal(DEFAULT_SETTINGS.model, 'gemma-4-26b-a4b-it');
+  assert.equal(GEMMA_MODELS.length, 6);
+  assert.equal(DEFAULT_SETTINGS.model, 'openrouter/free');
   assert.equal(DEFAULT_SETTINGS.flexDays.length, 0);
   assert.equal(DEFAULT_SETTINGS.notifyScope, 'all');
   assert.equal(DEFAULT_SETTINGS.hasCompletedOnboarding, false);
@@ -2178,4 +2178,110 @@ test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and
 
   assert.equal(satMorning.newLabel, 'Chores');
   assert.equal(satMorning.isFlexible, false);
+});
+
+
+// ---------------------------------------------------------------------------
+// 8. OpenRouter Free Text Models & Fish Audio STT
+// ---------------------------------------------------------------------------
+
+test('processVoiceCommand uses OpenRouter chat/completions for sk-or keys and falls back to openrouter/free on 429', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, headers: init.headers, model: body.model });
+    if (body.model === 'google/gemma-4-26b-a4b-it:free') {
+      return {
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ error: { message: 'Rate limited' } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  intent: 'daily_brief',
+                  spokenReply: 'Your focus window is ready.',
+                  summary: 'Daily briefing via OpenRouter.',
+                  requiresConfirmation: false,
+                  briefing: {
+                    title: 'Morning Brief',
+                    priorities: ['Study block at 9am'],
+                    warnings: [],
+                    microAdjustments: [],
+                  },
+                }),
+              },
+            },
+          ],
+        }),
+    };
+  };
+
+  try {
+    const res = await processVoiceCommand({
+      transcript: 'Give me my daily briefing',
+      blocks: createDefaultBlocks(),
+      tasks: [],
+      sessions: [],
+      checkins: [],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        apiKey: 'sk-or-v1-test-key',
+        model: 'google/gemma-4-26b-a4b-it:free',
+        useGemma: true,
+      },
+    });
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/chat/completions');
+    assert.equal(calls[0].headers.Authorization, 'Bearer sk-or-v1-test-key');
+    assert.equal(calls[0].model, 'google/gemma-4-26b-a4b-it:free');
+    assert.equal(calls[1].model, 'openrouter/free');
+    assert.equal(res.usedLlm, true);
+    assert.equal(res.model, 'openrouter/free');
+    assert.equal(res.intent, 'daily_brief');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('transcribeAudioWithAIStudio routes non-AIza keys to OpenRouter fish-audio/transcribe-2-pro:free', async () => {
+  const originalFetch = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, headers: init.headers, body: JSON.parse(init.body) };
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          text: 'Set Friday as a flex day',
+          usage: { seconds: 2.1, cost: 0 },
+        }),
+    };
+  };
+
+  try {
+    const res = await transcribeAudioWithAIStudio({
+      apiKey: 'sk-or-v1-test-key',
+      audioBase64: 'UklGRg==',
+      mimeType: 'audio/mp4',
+    });
+
+    assert.equal(captured.url, 'https://openrouter.ai/api/v1/audio/transcriptions');
+    assert.equal(captured.headers.Authorization, 'Bearer sk-or-v1-test-key');
+    assert.equal(captured.body.model, 'fish-audio/transcribe-2-pro:free');
+    assert.equal(captured.body.input_audio.format, 'm4a');
+    assert.equal(res.transcript, 'Set Friday as a flex day');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

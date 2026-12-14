@@ -16,7 +16,12 @@ import {
   parseTimeToMinutes,
   slugifyCategory,
 } from '../data/seed.js';
-import { AI_STUDIO_BASE_URL, extractJsonObject } from './gemmaStudio.js';
+import {
+  AI_STUDIO_BASE_URL,
+  callOpenRouterChat,
+  extractJsonObject,
+  isGoogleAIStudioKey,
+} from './gemmaStudio.js';
 
 const DAY_ALIASES = {
   mon: 0,
@@ -681,21 +686,55 @@ export async function importTimetableFromDocument({
         latencyMs: Date.now() - t0,
         transcript: `Import ${fileName}`,
         spokenReply:
-          'Add your Google AI Studio API key in Settings to import PDF timetables, or upload a CSV, Excel, or Word file for instant offline import.',
+          'Add your OpenRouter API key in Settings to import PDF timetables, or upload a CSV, Excel, or Word file for instant offline import.',
         summary: 'API key required for PDF timetable extraction.',
         requiresConfirmation: false,
         needsApiKey: true,
       };
     }
 
-    const json = await callAIStudio({
-      apiKey,
-      model: 'gemini-3.8-flash',
-      parts: [
-        { text: buildImportPrompt() },
-        { inlineData: { mimeType: 'application/pdf', data: base64 } },
-      ],
-    });
+    let json;
+    let pdfModelUsed = 'gemini-3.8-flash';
+    if (isGoogleAIStudioKey(apiKey)) {
+      json = await callAIStudio({
+        apiKey,
+        model: 'gemini-3.8-flash',
+        parts: [
+          { text: buildImportPrompt() },
+          { inlineData: { mimeType: 'application/pdf', data: base64 } },
+        ],
+      });
+    } else {
+      const targetModel = settings?.model || 'openrouter/free';
+      const { data, usedModel } = await callOpenRouterChat({
+        apiKey,
+        model: targetModel,
+        timeoutMs: 45000,
+        maxTokens: 4096,
+        temperature: 0.15,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: buildImportPrompt() },
+              {
+                type: 'file',
+                file: {
+                  filename: fileName,
+                  file_data: `data:application/pdf;base64,${base64}`,
+                },
+              },
+            ],
+          },
+        ],
+      });
+      pdfModelUsed = usedModel;
+      const content = data?.choices?.[0]?.message?.content;
+      const rawText = Array.isArray(content)
+        ? content.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+        : String(content || '');
+      json = extractJsonObject(rawText);
+    }
     const proposedChanges = normalizeLlmProposedChanges(json.proposedChanges, blocks);
     const proposedFlexDays = Array.isArray(json.proposedFlexDays)
       ? json.proposedFlexDays.filter((d) => Number.isInteger(Number(d)) && Number(d) >= 0 && Number(d) <= 6).map(Number)
@@ -706,7 +745,7 @@ export async function importTimetableFromDocument({
     return {
       intent: 'rebalance_kitchen',
       usedLlm: true,
-      model: 'gemini-3.8-flash',
+      model: pdfModelUsed,
       latencyMs: Date.now() - t0,
       transcript: `Imported ${fileName}`,
       proposedChanges,
@@ -729,13 +768,32 @@ export async function importTimetableFromDocument({
   }
 
   if (settings?.useGemma && apiKey && extractedText.trim()) {
-    const model = settings.model || 'gemma-4-26b-a4b-it';
+    const model = settings.model || 'openrouter/free';
     try {
-      const json = await callAIStudio({
-        apiKey,
-        model,
-        parts: [{ text: buildImportPrompt(extractedText) }],
-      });
+      let json;
+      let usedModel = model;
+      if (isGoogleAIStudioKey(apiKey)) {
+        json = await callAIStudio({
+          apiKey,
+          model,
+          parts: [{ text: buildImportPrompt(extractedText) }],
+        });
+      } else {
+        const res = await callOpenRouterChat({
+          apiKey,
+          model,
+          timeoutMs: 35000,
+          maxTokens: 4096,
+          temperature: 0.15,
+          messages: [{ role: 'user', content: buildImportPrompt(extractedText) }],
+        });
+        usedModel = res.usedModel;
+        const content = res.data?.choices?.[0]?.message?.content;
+        const rawText = Array.isArray(content)
+          ? content.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+          : String(content || '');
+        json = extractJsonObject(rawText);
+      }
       const proposedChanges = normalizeLlmProposedChanges(json.proposedChanges, blocks);
       if (proposedChanges.length > 0) {
         const proposedFlexDays = Array.isArray(json.proposedFlexDays)
@@ -749,7 +807,7 @@ export async function importTimetableFromDocument({
         return {
           intent: 'rebalance_kitchen',
           usedLlm: true,
-          model,
+          model: usedModel,
           latencyMs: Date.now() - t0,
           transcript: `Imported ${fileName}`,
           proposedChanges,

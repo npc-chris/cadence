@@ -108,34 +108,50 @@ export function createCategoryRecord(nameOrSlug, existingCategories = [], prefer
 
 export const GEMMA_MODELS = [
   {
-    id: 'gemma-4-26b-a4b-it',
-    name: 'Gemma 4 26B (Fast MoE)',
-    shortName: 'Gemma 4 26B',
-    description: 'Default — 26B MoE (4B active), ultra-snappy for voice commands.',
+    id: 'openrouter/free',
+    name: 'OpenRouter Free Auto',
+    shortName: 'Auto Free',
+    description: 'Default — automatically routes to the best live free text model.',
     recommended: true,
   },
   {
-    id: 'gemma-4-31b-it',
-    name: 'Gemma 4 31B (Deep Reasoning)',
-    shortName: 'Gemma 4 31B',
-    description: 'Dense 31B — deepest reasoning & multi-day kitchen rebalancing.',
+    id: 'google/gemma-4-26b-a4b-it:free',
+    name: 'Gemma 4 26B A4B (Free)',
+    shortName: 'Gemma 4 26B',
+    description: 'Fast open-weights Gemma 4 MoE on OpenRouter free tier.',
     recommended: false,
   },
   {
-    id: 'gemma-3-27b-it',
-    name: 'Gemma 3 27B',
+    id: 'google/gemma-3-27b-it:free',
+    name: 'Gemma 3 27B (Free)',
     shortName: 'Gemma 3 27B',
-    description: 'High-accuracy previous-gen 27B instruction-tuned model.',
+    description: 'Reliable 27B instruction-tuned model on OpenRouter free tier.',
     recommended: false,
   },
   {
-    id: 'gemma-3-12b-it',
-    name: 'Gemma 3 12B',
-    shortName: 'Gemma 3 12B',
-    description: 'Compact & lightweight 12B instruction-tuned model.',
+    id: 'meta-llama/llama-3.3-70b-instruct:free',
+    name: 'Llama 3.3 70B (Free)',
+    shortName: 'Llama 3.3 70B',
+    description: 'Strong instruction following & structured JSON output.',
+    recommended: false,
+  },
+  {
+    id: 'qwen/qwen3-next-80b-a3b-instruct:free',
+    name: 'Qwen 3 Next 80B (Free)',
+    shortName: 'Qwen 3 80B',
+    description: 'Fast MoE reasoning & schedule planning.',
+    recommended: false,
+  },
+  {
+    id: 'deepseek/deepseek-r1-0528:free',
+    name: 'DeepSeek R1 0528 (Free)',
+    shortName: 'DeepSeek R1',
+    description: 'Deep reasoning model for complex multi-day rebalancing.',
     recommended: false,
   },
 ];
+
+export const OPENROUTER_MODELS = GEMMA_MODELS;
 
 export const TTS_VOICES = [
   { id: 'Kore', name: 'Kore', description: 'Warm, clear & balanced (Default)' },
@@ -147,9 +163,9 @@ export const TTS_VOICES = [
 
 export const DEFAULT_SETTINGS = {
   apiKey: '',
-  model: 'gemma-4-26b-a4b-it',
-  sttModel: 'gemini-3.8-flash',
-  ttsModel: 'gemini-3.8-flash-tts',
+  model: 'openrouter/free',
+  sttModel: 'fish-audio/transcribe-2-pro:free',
+  ttsModel: 'device-speech',
   voiceName: 'Kore',
   useGemma: true,
   speakReplies: false,

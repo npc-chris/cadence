@@ -21,6 +21,12 @@ import {
 export const AI_STUDIO_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/models';
 
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+
+export function isGoogleAIStudioKey(apiKey) {
+  return /^AIza/i.test(String(apiKey || '').trim());
+}
+
 const VALID_INTENTS = new Set([
   'rebalance_kitchen',
   'add_tasks',
@@ -185,8 +191,168 @@ function nowMs() {
 }
 
 // ---------------------------------------------------------------------------
-// Direct Google AI Studio REST API calls (wake-on-demand only)
+// Direct OpenRouter & Google AI Studio REST API calls (wake-on-demand only)
 // ---------------------------------------------------------------------------
+
+function extractOpenRouterText(payload) {
+  const msg = payload?.choices?.[0]?.message?.content;
+  if (typeof msg === 'string') return msg.trim();
+  if (Array.isArray(msg)) {
+    return msg
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+function mimeToAudioFormat(mimeType) {
+  const lower = String(mimeType || '').toLowerCase();
+  if (lower.includes('wav')) return 'wav';
+  if (lower.includes('mp3') || lower.includes('mpeg')) return 'mp3';
+  if (lower.includes('webm')) return 'webm';
+  if (lower.includes('ogg')) return 'ogg';
+  if (lower.includes('flac')) return 'flac';
+  return 'm4a';
+}
+
+export async function callOpenRouterChat({
+  apiKey,
+  model = 'openrouter/free',
+  messages,
+  timeoutMs = 30000,
+  maxTokens = 1024,
+  temperature = 0.2,
+}) {
+  const key = String(apiKey || '').trim();
+  if (!key) {
+    throw new Error('OpenRouter API key is not configured');
+  }
+  const url = `${OPENROUTER_BASE_URL}/chat/completions`;
+
+  const attempt = async (targetModel) => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+          'HTTP-Referer': 'https://cadence-app-liart.vercel.app',
+          'X-Title': 'Cadence',
+        },
+        body: JSON.stringify({
+          model: targetModel,
+          messages,
+          max_tokens: maxTokens,
+          temperature,
+        }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+
+      const rawBody = await response.text();
+      let parsed = null;
+      try {
+        parsed = rawBody ? JSON.parse(rawBody) : null;
+      } catch {
+        parsed = null;
+      }
+
+      if (!response.ok) {
+        const apiMsg =
+          parsed?.error?.message ||
+          parsed?.message ||
+          `HTTP ${response.status} ${response.statusText || ''}`.trim();
+        const err = new Error(apiMsg);
+        err.status = response.status;
+        throw err;
+      }
+      return { data: parsed, usedModel: targetModel };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  try {
+    return await attempt(model || 'openrouter/free');
+  } catch (err) {
+    if (model && model !== 'openrouter/free' && [404, 429, 502, 503].includes(err?.status)) {
+      return await attempt('openrouter/free');
+    }
+    throw err;
+  }
+}
+
+export async function transcribeAudioWithOpenRouter({
+  apiKey,
+  audioBase64,
+  mimeType = 'audio/mp4',
+  sttModel = 'fish-audio/transcribe-2-pro:free',
+}) {
+  const key = String(apiKey || '').trim();
+  if (!key) {
+    throw new Error('OpenRouter API key is not configured');
+  }
+  if (!audioBase64 || typeof audioBase64 !== 'string') {
+    throw new Error('No recorded audio provided for transcription.');
+  }
+
+  const t0 = nowMs();
+  const format = mimeToAudioFormat(mimeType);
+  const url = `${OPENROUTER_BASE_URL}/audio/transcriptions`;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 30000) : null;
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+        'HTTP-Referer': 'https://cadence-app-liart.vercel.app',
+        'X-Title': 'Cadence',
+      },
+      body: JSON.stringify({
+        model: sttModel || 'fish-audio/transcribe-2-pro:free',
+        input_audio: {
+          data: audioBase64,
+          format,
+        },
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    const rawBody = await response.text();
+    let parsed = null;
+    try {
+      parsed = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!response.ok) {
+      const apiMsg =
+        parsed?.error?.message ||
+        parsed?.message ||
+        `HTTP ${response.status} ${response.statusText || ''}`.trim();
+      throw new Error(apiMsg);
+    }
+
+    const transcript = String(parsed?.text || '')
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .trim();
+    const latencyMs = Math.max(1, nowMs() - t0);
+
+    if (!transcript) {
+      throw new Error('Could not detect speech in the recording. Please try speaking again.');
+    }
+
+    return { transcript, latencyMs };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 async function callAIStudioGenerateContent({
   apiKey,
@@ -239,48 +405,67 @@ async function callAIStudioGenerateContent({
 }
 
 /**
- * Verify a Google AI Studio API key and Gemma model with a tiny 1-token-ish ping.
+ * Verify an OpenRouter (or Google AI Studio) API key and model with a tiny ping.
  */
-export async function testGoogleAIStudioKey(apiKey, model = 'gemma-4-26b-a4b-it') {
+export async function testGoogleAIStudioKey(apiKey, model = 'openrouter/free') {
   const t0 = nowMs();
   const key = String(apiKey || '').trim();
   if (!key) {
     return {
       ok: false,
-      message: 'Enter your Google AI Studio API key first.',
+      message: 'Enter your OpenRouter API key first.',
       latencyMs: 0,
     };
   }
 
   try {
-    const data = await callAIStudioGenerateContent({
-      apiKey: key,
-      model,
-      timeoutMs: 15000,
-      body: {
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: 'Reply with OK' }],
+    if (isGoogleAIStudioKey(key)) {
+      const data = await callAIStudioGenerateContent({
+        apiKey: key,
+        model,
+        timeoutMs: 15000,
+        body: {
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: 'Reply with OK' }],
+            },
+          ],
+          generationConfig: {
+            maxOutputTokens: 16,
+            temperature: 0,
           },
-        ],
-        generationConfig: {
-          maxOutputTokens: 16,
-          temperature: 0,
         },
-      },
+      });
+      const text = extractTextFromCandidate(data);
+      const latencyMs = Math.max(1, nowMs() - t0);
+      return {
+        ok: true,
+        message: `Connected to ${model} (${latencyMs}ms)${text ? ` — "${text.slice(0, 24)}"` : ''}.`,
+        latencyMs,
+      };
+    }
+
+    const targetModel = model || 'openrouter/free';
+    const { data, usedModel } = await callOpenRouterChat({
+      apiKey: key,
+      model: targetModel,
+      timeoutMs: 15000,
+      maxTokens: 16,
+      temperature: 0,
+      messages: [{ role: 'user', content: 'Reply with OK' }],
     });
-    const text = extractTextFromCandidate(data);
+    const text = extractOpenRouterText(data);
     const latencyMs = Math.max(1, nowMs() - t0);
     return {
       ok: true,
-      message: `Connected to ${model} (${latencyMs}ms)${text ? ` — "${text.slice(0, 24)}"` : ''}.`,
+      message: `Connected to ${usedModel} (${latencyMs}ms)${text ? ` — "${text.slice(0, 24)}"` : ''}.`,
       latencyMs,
     };
   } catch (err) {
     return {
       ok: false,
-      message: err?.message || 'Failed to connect to Google AI Studio.',
+      message: err?.message || 'Failed to connect to OpenRouter.',
       latencyMs: Math.max(1, nowMs() - t0),
     };
   }
@@ -288,14 +473,23 @@ export async function testGoogleAIStudioKey(apiKey, model = 'gemma-4-26b-a4b-it'
 
 /**
  * Stage 1 (native audio): transcribe short recorded voice command to plain text
- * via Gemini Flash on the same Google AI Studio API key.
+ * via OpenRouter Fish Audio (`fish-audio/transcribe-2-pro:free`), or Google AI Studio if AIza key.
  */
 export async function transcribeAudioWithAIStudio({
   apiKey,
   audioBase64,
   mimeType = 'audio/mp4',
-  sttModel = 'gemini-3.8-flash',
+  sttModel = 'fish-audio/transcribe-2-pro:free',
 }) {
+  if (!isGoogleAIStudioKey(apiKey)) {
+    return transcribeAudioWithOpenRouter({
+      apiKey,
+      audioBase64,
+      mimeType,
+      sttModel: sttModel || 'fish-audio/transcribe-2-pro:free',
+    });
+  }
+
   const t0 = nowMs();
   if (!audioBase64 || typeof audioBase64 !== 'string') {
     throw new Error('No recorded audio provided for transcription.');
@@ -1617,7 +1811,7 @@ export async function processVoiceCommand(arg1, arg2) {
 
   const useGemma = settings.useGemma !== false;
   const apiKey = String(settings.apiKey || '').trim();
-  const model = String(settings.model || 'gemma-4-26b-a4b-it').trim();
+  const model = String(settings.model || 'openrouter/free').trim();
 
   if (useGemma && apiKey) {
     const t0 = nowMs();
@@ -1631,31 +1825,47 @@ export async function processVoiceCommand(arg1, arg2) {
         now,
       });
 
-      const responseData = await callAIStudioGenerateContent({
-        apiKey,
-        model,
-        timeoutMs: 30000,
-        body: {
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: combinedPrompt }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 1024,
-          },
-        },
-      });
+      let rawText = '';
+      let usedModel = model;
 
-      const rawText = extractTextFromCandidate(responseData);
+      if (isGoogleAIStudioKey(apiKey)) {
+        const responseData = await callAIStudioGenerateContent({
+          apiKey,
+          model,
+          timeoutMs: 30000,
+          body: {
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: combinedPrompt }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 1024,
+            },
+          },
+        });
+        rawText = extractTextFromCandidate(responseData);
+      } else {
+        const { data, usedModel: actualModel } = await callOpenRouterChat({
+          apiKey,
+          model,
+          timeoutMs: 30000,
+          maxTokens: 1024,
+          temperature: 0.2,
+          messages: [{ role: 'user', content: combinedPrompt }],
+        });
+        rawText = extractOpenRouterText(data);
+        usedModel = actualModel;
+      }
+
       const parsed = extractJsonObject(rawText);
       const latencyMs = Math.max(1, nowMs() - t0);
       return validateLlmResult(parsed, {
         transcript: cleanTranscript,
         blocks,
-        model,
+        model: usedModel,
         latencyMs,
       });
     } catch (err) {

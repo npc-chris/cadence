@@ -195,14 +195,28 @@ export function AppProvider({ children }) {
           ...DEFAULT_SETTINGS,
           ...rawStoredSettings,
         };
-        if (hydratedSettings.sttModel === 'gemini-2.5-flash') {
-          hydratedSettings.sttModel = 'gemini-3.8-flash';
-        }
-        if (
-          hydratedSettings.ttsModel === 'gemini-2.5-flash-preview-tts' ||
-          hydratedSettings.ttsModel === 'gemini-2.5-flash'
-        ) {
-          hydratedSettings.ttsModel = 'gemini-3.8-flash-tts';
+        const isGoogleKey = /^AIza/i.test(String(hydratedSettings.apiKey || '').trim());
+        if (!isGoogleKey) {
+          if (
+            !hydratedSettings.model ||
+            ['gemma-4-26b-a4b-it', 'gemma-4-31b-it', 'gemma-3-27b-it', 'gemma-3-12b-it'].includes(
+              hydratedSettings.model
+            )
+          ) {
+            hydratedSettings.model = 'openrouter/free';
+          }
+          if (
+            !hydratedSettings.sttModel ||
+            hydratedSettings.sttModel.startsWith('gemini-')
+          ) {
+            hydratedSettings.sttModel = 'fish-audio/transcribe-2-pro:free';
+          }
+          if (
+            !hydratedSettings.ttsModel ||
+            hydratedSettings.ttsModel.startsWith('gemini-')
+          ) {
+            hydratedSettings.ttsModel = 'device-speech';
+          }
         }
         if (hydratedSettings.flexDays === undefined && Array.isArray(hydratedSettings.kitchenDays)) {
           hydratedSettings.flexDays = hydratedSettings.kitchenDays;
