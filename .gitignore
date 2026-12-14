@@ -1,0 +1,31 @@
+# Dependencies & virtualenvs
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Expo & mobile builds
+.expo/
+dist/
+dist-web/
+dist-android-check/
+web-build/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+
+# Local databases & env
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+
+# OS & editor
+.DS_Store
+Thumbs.db

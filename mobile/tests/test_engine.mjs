@@ -1,0 +1,769 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  CATEGORIES,
+  DAYS,
+  DEFAULT_SETTINGS,
+  GEMMA_MODELS,
+  SLOTS,
+  computeAnalytics,
+  createBalancedTemplateBlocks,
+  createBuiltinPresets,
+  createDefaultBlocks,
+  createStarterTasks,
+  getCategoryBySlug,
+  getCurrentBlockInfo,
+} from '../src/data/seed.js';
+
+import {
+  extractJsonObject,
+  pcmBase64ToWavBase64,
+  processVoiceCommand,
+  runOfflineVoiceCommand,
+  synthesizeSpeechWithAIStudio,
+  testGoogleAIStudioKey,
+  transcribeAudioWithAIStudio,
+} from '../src/services/gemmaStudio.js';
+
+import {
+  importTimetableFromDocument,
+  parseOfflineTimetableText,
+} from '../src/services/timetableImporter.js';
+
+// ---------------------------------------------------------------------------
+// 1. Seed Data, Timetable Integrity & Analytics
+// ---------------------------------------------------------------------------
+
+test('default 84-block timetable is clean Open slate with empty starter tasks and 105h total', () => {
+  const blocks = createDefaultBlocks();
+  assert.equal(DAYS.length, 7);
+  assert.equal(SLOTS.length, 12);
+  assert.equal(CATEGORIES.length, 12);
+  assert.equal(GEMMA_MODELS.length, 4);
+  assert.equal(DEFAULT_SETTINGS.model, 'gemma-4-26b-a4b-it');
+  assert.equal(blocks.length, 84);
+
+  for (const blk of blocks) {
+    assert.equal(blk.label, 'Open');
+    assert.equal(blk.categorySlug, 'personal');
+    assert.equal(blk.notes, '');
+    assert.equal(blk.isFlexible, blk.dayOfWeek >= 4);
+    assert.equal(blk.isKitchenOverride, false);
+    assert.ok(getCategoryBySlug(blk.categorySlug));
+  }
+
+  const starterTasks = createStarterTasks();
+  assert.deepEqual(starterTasks, []);
+
+  // Verify total hours = 105h (60h core + 45h flex)
+  const analytics = computeAnalytics(blocks, [], starterTasks);
+  assert.equal(analytics.totalPlannedHours, 105);
+  assert.equal(analytics.coreHours, 60);
+  assert.equal(analytics.flexibleHours, 45);
+  assert.equal(analytics.tasksTotal, 0);
+  assert.equal(analytics.dailyFocus14d.length, 14);
+});
+
+test('builtin presets provide Blank Week and generic Balanced Focus Template without personal data', () => {
+  const presets = createBuiltinPresets();
+  assert.equal(presets.length, 2);
+  const blank = presets.find((p) => p.id === 'preset-standard' && p.name === 'Blank Week');
+  const balanced = presets.find(
+    (p) => p.id === 'preset-balanced' && p.name === 'Balanced Focus Template'
+  );
+  assert.ok(blank);
+  assert.ok(balanced);
+  assert.equal(blank.blocks.length, 84);
+  assert.equal(balanced.blocks.length, 84);
+
+  for (const blk of blank.blocks) {
+    assert.equal(blk.label, 'Open');
+    assert.equal(blk.categorySlug, 'personal');
+  }
+
+  for (const blk of balanced.blocks) {
+    assert.ok(!/\b(DFN|FYP|Church)\b/i.test(blk.label), `Unexpected personal label: ${blk.label}`);
+    assert.ok(getCategoryBySlug(blk.categorySlug));
+  }
+
+  const balMap = new Map(balanced.blocks.map((b) => [`${b.dayOfWeek}-${b.slotIndex}`, b]));
+  assert.equal(balMap.get('0-0').label, 'Study');
+  assert.equal(balMap.get('0-1').label, 'Deep Work');
+  assert.equal(balMap.get('0-4').label, 'Project');
+  assert.equal(balMap.get('6-0').label, 'Rest');
+});
+
+test('getCurrentBlockInfo and computeAnalytics reflect live time, streak, and logged focus', () => {
+  const blocks = createBalancedTemplateBlocks();
+  // Monday 14:30 local time -> inside Slot 3 (14:00-16:00 Deep Work)
+  const monAfternoon = new Date(2026, 4, 4, 14, 30, 0); // May 4, 2026 is Monday
+  const info = getCurrentBlockInfo(blocks, monAfternoon);
+  assert.equal(info.dayOfWeek, 0);
+  assert.equal(info.dayName, 'Monday');
+  assert.equal(info.currentBlock.label, 'Deep Work');
+  assert.equal(info.minutesRemaining, 90);
+  assert.equal(info.progressPct, 25);
+  assert.equal(info.nextBlock.label, 'Project');
+
+  const sessions = [
+    {
+      id: 's1',
+      categorySlug: 'dfn-dev',
+      durationMinutes: 60,
+      focusRating: 5,
+      startedAt: '2026-05-04T12:00:00',
+    },
+    {
+      id: 's2',
+      categorySlug: 'study',
+      durationMinutes: 90,
+      focusRating: 4,
+      startedAt: '2026-05-03T10:00:00',
+    },
+  ];
+  const analytics = computeAnalytics(blocks, sessions, createStarterTasks(monAfternoon), monAfternoon);
+  assert.equal(analytics.totalActualMinutes, 150);
+  assert.equal(analytics.totalActualHours, 2.5);
+  assert.equal(analytics.todayActualMinutes, 60);
+  assert.equal(analytics.currentStreakDays, 2);
+  assert.equal(analytics.avgFocusRating, 4.5);
+  assert.ok(analytics.adherencePct > 0);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Deterministic Offline Voice Command Router
+// ---------------------------------------------------------------------------
+
+test('offline router: kitchen duty rebalancing sets Kitchen Duty & relocates displaced FYP/DFN', () => {
+  const blocks = createBalancedTemplateBlocks();
+  const res = runOfflineVoiceCommand({
+    transcript: "I'm in the kitchen Friday 2 to 5 and Saturday 12 to 4",
+    blocks,
+    tasks: createStarterTasks(),
+    sessions: [],
+  });
+
+  assert.equal(res.intent, 'rebalance_kitchen');
+  assert.equal(res.usedLlm, false);
+  assert.equal(res.requiresConfirmation, true);
+  assert.ok(Array.isArray(res.proposedChanges));
+
+  const kitchenChanges = res.proposedChanges.filter((c) => c.newCategorySlug === 'kitchen');
+  const relocations = res.proposedChanges.filter((c) => c.newCategorySlug !== 'kitchen');
+
+  // Fri 14-17 -> slots 3,4; Sat 12-16 -> slots 1,2,3 (5 total kitchen slots)
+  assert.equal(kitchenChanges.length, 5);
+  assert.ok(kitchenChanges.some((c) => c.dayOfWeek === 4 && c.slotIndex === 3 && c.isKitchenOverride));
+  assert.ok(kitchenChanges.some((c) => c.dayOfWeek === 4 && c.slotIndex === 4 && c.isKitchenOverride));
+  assert.ok(kitchenChanges.some((c) => c.dayOfWeek === 5 && c.slotIndex === 1 && c.isKitchenOverride));
+  assert.ok(kitchenChanges.some((c) => c.dayOfWeek === 5 && c.slotIndex === 2 && c.isKitchenOverride));
+  assert.ok(kitchenChanges.some((c) => c.dayOfWeek === 5 && c.slotIndex === 3 && c.isKitchenOverride));
+
+  // Displaced Fri FYP & DFN - Dev Mode must be protected via relocations into open/buffer slots
+  assert.ok(relocations.some((c) => c.newCategorySlug === 'fyp'));
+  assert.ok(relocations.some((c) => c.newCategorySlug === 'dfn-dev'));
+  for (const r of relocations) {
+    assert.ok(['Free', 'Buffer', 'Outing', 'Fun', 'Rest', 'Chores'].includes(r.currentLabel));
+  }
+});
+
+test('offline router: multi-task capture & single high-priority task auto-slotting', () => {
+  const blocks = createDefaultBlocks();
+
+  const single = runOfflineVoiceCommand({
+    transcript: 'Add task finish FYP chapter 2 high priority',
+    blocks,
+    tasks: [],
+    sessions: [],
+  });
+  assert.equal(single.intent, 'add_tasks');
+  assert.equal(single.requiresConfirmation, true);
+  assert.equal(single.proposedTasks.length, 1);
+  assert.equal(single.proposedTasks[0].categorySlug, 'fyp');
+  assert.equal(single.proposedTasks[0].priority, 'high');
+  assert.ok(single.proposedTasks[0].scheduledDay >= 0 && single.proposedTasks[0].scheduledDay <= 6);
+  assert.ok(single.proposedTasks[0].scheduledSlot >= 0 && single.proposedTasks[0].scheduledSlot <= 11);
+
+  const multi = runOfflineVoiceCommand({
+    transcript: 'Remind me to prep DFN pitch deck and submit Kaggle baseline',
+    blocks,
+    tasks: [],
+    sessions: [],
+  });
+  assert.equal(multi.intent, 'add_tasks');
+  assert.equal(multi.proposedTasks.length, 2);
+  assert.equal(multi.proposedTasks[0].categorySlug, 'dfn-founder');
+  assert.equal(multi.proposedTasks[1].categorySlug, 'competitions');
+});
+
+test('offline router: start focus timer, log session, query, and briefings', () => {
+  const blocks = createBalancedTemplateBlocks();
+  const tasks = createStarterTasks();
+  const monMorning = new Date(2026, 4, 4, 10, 0, 0);
+
+  // Start timer
+  const timerRes = runOfflineVoiceCommand({
+    transcript: 'Start a 50 minute focus timer for FYP',
+    blocks,
+    tasks,
+    sessions: [],
+    now: monMorning,
+  });
+  assert.equal(timerRes.intent, 'start_timer');
+  assert.equal(timerRes.timerAction.durationMinutes, 50);
+  assert.equal(timerRes.timerAction.categorySlug, 'fyp');
+
+  // Focus on DFN dev mode
+  const devTimer = runOfflineVoiceCommand({
+    transcript: 'Focus on DFN dev mode for 45 minutes',
+    blocks,
+    tasks,
+    sessions: [],
+    now: monMorning,
+  });
+  assert.equal(devTimer.intent, 'start_timer');
+  assert.equal(devTimer.timerAction.durationMinutes, 45);
+  assert.equal(devTimer.timerAction.categorySlug, 'dfn-dev');
+
+  // Log session
+  const logRes = runOfflineVoiceCommand({
+    transcript: 'Log 45 minutes of Study rating 5 finished algorithms',
+    blocks,
+    tasks,
+    sessions: [],
+    now: monMorning,
+  });
+  assert.equal(logRes.intent, 'log_session');
+  assert.equal(logRes.sessionAction.durationMinutes, 45);
+  assert.equal(logRes.sessionAction.categorySlug, 'study');
+  assert.equal(logRes.sessionAction.focusRating, 5);
+  assert.match(logRes.sessionAction.notes.toLowerCase(), /algorithms/);
+
+  // Schedule query: what's next
+  const nextRes = runOfflineVoiceCommand({
+    transcript: "What's next?",
+    blocks,
+    tasks,
+    sessions: [],
+    now: monMorning,
+  });
+  assert.equal(nextRes.intent, 'query');
+  assert.equal(nextRes.requiresConfirmation, false);
+  assert.match(nextRes.spokenReply, /Study/);
+  assert.match(nextRes.spokenReply, /Deep Work/);
+
+  // Specific day query
+  const friRes = runOfflineVoiceCommand({
+    transcript: "What's on Friday?",
+    blocks,
+    tasks,
+    sessions: [],
+    now: monMorning,
+  });
+  assert.equal(friRes.intent, 'query');
+  assert.match(friRes.spokenReply, /Friday/);
+
+  // Morning & evening briefings
+  const morningBrief = runOfflineVoiceCommand({
+    transcript: 'Give me my morning brief',
+    blocks,
+    tasks,
+    sessions: [],
+    now: monMorning,
+  });
+  assert.equal(morningBrief.intent, 'daily_brief');
+  assert.equal(morningBrief.requiresConfirmation, false);
+  assert.match(morningBrief.briefing.title, /Morning/i);
+  assert.ok(morningBrief.briefing.priorities.length > 0);
+
+  const eveningBrief = runOfflineVoiceCommand({
+    transcript: 'Evening review',
+    blocks,
+    tasks,
+    sessions: [],
+    now: new Date(2026, 4, 4, 20, 0, 0),
+  });
+  assert.equal(eveningBrief.intent, 'daily_brief');
+  assert.match(eveningBrief.briefing.title, /Evening/i);
+});
+
+// ---------------------------------------------------------------------------
+// 3. Mocked Google AI Studio REST Calls (Gemma 4 + Gemini 2.5 Flash STT)
+// ---------------------------------------------------------------------------
+
+test('processVoiceCommand calls Google AI Studio Gemma 4 with x-goog-api-key, parses fenced JSON, and validates coordinates', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedInit = null;
+
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedInit = init;
+    const fencedJson = [
+      '```json',
+      JSON.stringify({
+        intent: 'rebalance_kitchen',
+        spokenReply: 'I updated Friday afternoon for kitchen duty and protected FYP on Sunday.',
+        summary: 'Kitchen duty on Fri 2-5pm + FYP relocated to Sun 10pm',
+        requiresConfirmation: true,
+        proposedChanges: [
+          {
+            dayOfWeek: 4,
+            slotIndex: 3,
+            newLabel: 'Kitchen Duty',
+            newCategorySlug: 'kitchen',
+            notes: 'Friday afternoon shift',
+            isKitchenOverride: true,
+            reason: 'User requested Fri 2-4pm kitchen',
+          },
+          {
+            dayOfWeek: 6,
+            slotIndex: 10,
+            newLabel: 'FYP',
+            newCategorySlug: 'fyp',
+            notes: 'Protected FYP block',
+            isKitchenOverride: false,
+            reason: 'Uses Sunday Free slot',
+          },
+          // Invalid entries that MUST be stripped by validator:
+          {
+            dayOfWeek: 9,
+            slotIndex: 1,
+            newLabel: 'Bad Day',
+            newCategorySlug: 'study',
+          },
+          {
+            dayOfWeek: 4,
+            slotIndex: 99,
+            newLabel: 'Bad Slot',
+            newCategorySlug: 'study',
+          },
+          {
+            dayOfWeek: 4,
+            slotIndex: 1,
+            newLabel: 'Bad Category',
+            newCategorySlug: 'not-a-real-slug',
+          },
+        ],
+      }),
+      '```',
+    ].join('\n');
+
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: fencedJson }] } }],
+        }),
+    };
+  };
+
+  try {
+    const blocks = createBalancedTemplateBlocks();
+    const result = await processVoiceCommand({
+      transcript: "I'm in the kitchen Friday afternoon",
+      blocks,
+      tasks: createStarterTasks(),
+      sessions: [],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        apiKey: 'AIzaTestKey123',
+        model: 'gemma-4-26b-a4b-it',
+        useGemma: true,
+      },
+    });
+
+    assert.equal(
+      capturedUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it:generateContent'
+    );
+    assert.equal(capturedInit.headers['x-goog-api-key'], 'AIzaTestKey123');
+    assert.equal(capturedInit.headers['Content-Type'], 'application/json');
+
+    // Confirm Gemma compatibility: no top-level systemInstruction or responseMimeType
+    const sentBody = JSON.parse(capturedInit.body);
+    assert.equal(sentBody.systemInstruction, undefined);
+    assert.equal(sentBody.generationConfig?.responseMimeType, undefined);
+    assert.equal(sentBody.contents[0].role, 'user');
+
+    assert.equal(result.usedLlm, true);
+    assert.equal(result.model, 'gemma-4-26b-a4b-it');
+    assert.equal(result.intent, 'rebalance_kitchen');
+    assert.equal(result.proposedChanges.length, 2);
+    assert.equal(result.proposedChanges[0].currentLabel, 'Deep Work');
+    assert.equal(result.proposedChanges[1].currentLabel, 'Free');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('processVoiceCommand seamlessly falls back offline when Google AI Studio errors', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 429,
+    statusText: 'Too Many Requests',
+    text: async () => JSON.stringify({ error: { message: 'Quota exceeded' } }),
+  });
+
+  try {
+    const result = await processVoiceCommand({
+      transcript: 'Start a 50 minute focus timer for FYP',
+      blocks: createDefaultBlocks(),
+      tasks: [],
+      sessions: [],
+      settings: {
+        ...DEFAULT_SETTINGS,
+        apiKey: 'AIzaTestKey123',
+        useGemma: true,
+      },
+    });
+
+    assert.equal(result.usedLlm, false);
+    assert.equal(result.intent, 'start_timer');
+    assert.equal(result.timerAction.durationMinutes, 50);
+    assert.match(result.fallbackError, /Quota exceeded/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('transcribeAudioWithAIStudio posts inlineData to gemini-2.5-flash and returns clean transcript', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedHeaders = null;
+  let capturedBody = null;
+
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedHeaders = init.headers;
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: '"I am in the kitchen Friday 2 to 5"' }],
+              },
+            },
+          ],
+        }),
+    };
+  };
+
+  try {
+    const stt = await transcribeAudioWithAIStudio({
+      apiKey: 'AIzaVoiceKey999',
+      audioBase64: 'AAAAIGZ0eXBtcDQy',
+      mimeType: 'audio/mp4',
+      sttModel: 'gemini-2.5-flash',
+    });
+
+    assert.equal(
+      capturedUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+    );
+    assert.equal(capturedHeaders['x-goog-api-key'], 'AIzaVoiceKey999');
+    assert.equal(capturedBody.contents[0].parts[1].inlineData.mimeType, 'audio/mp4');
+    assert.equal(capturedBody.contents[0].parts[1].inlineData.data, 'AAAAIGZ0eXBtcDQy');
+    assert.equal(stt.transcript, 'I am in the kitchen Friday 2 to 5');
+    assert.ok(stt.latencyMs >= 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('testGoogleAIStudioKey pings selected Gemma model with maxOutputTokens=16', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedBody = null;
+
+  globalThis.fetch = async (_url, init) => {
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'OK' }] } }],
+        }),
+    };
+  };
+
+  try {
+    const res = await testGoogleAIStudioKey('AIzaPingKey', 'gemma-4-31b-it');
+    assert.equal(res.ok, true);
+    assert.equal(capturedBody.generationConfig.maxOutputTokens, 16);
+    assert.match(res.message, /gemma-4-31b-it/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('extractJsonObject handles raw JSON, markdown fences, and surrounding prose', () => {
+  assert.deepEqual(extractJsonObject('{"intent":"query"}'), { intent: 'query' });
+  assert.deepEqual(
+    extractJsonObject('Sure! ```json\n{"intent":"add_tasks","summary":"ok"}\n```'),
+    { intent: 'add_tasks', summary: 'ok' }
+  );
+  assert.deepEqual(extractJsonObject('Here you go: {"intent":"daily_brief"} Thanks!'), {
+    intent: 'daily_brief',
+  });
+});
+
+test('pcmBase64ToWavBase64 wraps raw 24kHz PCM in a valid RIFF/WAVE header', () => {
+  // 4 bytes of PCM (2 samples of 16-bit audio)
+  const pcmB64 = Buffer.from([0x01, 0x02, 0x03, 0x04]).toString('base64');
+  const wavB64 = pcmBase64ToWavBase64(pcmB64, 24000);
+  const wavBuf = Buffer.from(wavB64, 'base64');
+
+  assert.equal(wavBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(wavBuf.readUInt32LE(4), 36 + 4);
+  assert.equal(wavBuf.subarray(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(wavBuf.readUInt32LE(24), 24000);
+  assert.equal(wavBuf.subarray(44, 48).toString('hex'), '01020304');
+});
+
+test('synthesizeSpeechWithAIStudio calls gemini-2.5-flash-preview-tts and converts PCM to WAV', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedBody = null;
+
+  const samplePcmB64 = Buffer.from([0x10, 0x20, 0x30, 0x40]).toString('base64');
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'audio/L16;codec=pcm;rate=24000',
+                      data: samplePcmB64,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    };
+  };
+
+  try {
+    const res = await synthesizeSpeechWithAIStudio({
+      apiKey: 'AIzaSpeechKey',
+      text: 'Focus timer started for 50 minutes.',
+      voiceName: 'Aoede',
+    });
+
+    assert.equal(
+      capturedUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent'
+    );
+    assert.deepEqual(capturedBody.generationConfig.responseModalities, ['AUDIO']);
+    assert.equal(
+      capturedBody.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+      'Aoede'
+    );
+    assert.equal(res.mimeType, 'audio/wav');
+    const wavBuf = Buffer.from(res.audioBase64, 'base64');
+    assert.equal(wavBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. Document-to-Timetable Import Engine (CSV offline, PDF Gemini, Gemma)
+// ---------------------------------------------------------------------------
+
+test('parseOfflineTimetableText parses CSV Mon..Sun columns and time rows into proposedChanges', () => {
+  const blocks = createDefaultBlocks();
+  const csv = [
+    'Time,Mon,Tue,Wed,Thu,Fri,Sat,Sun',
+    '9am-12pm,Study,Study,Deep Work,Study,Project,Open,Rest',
+    '2pm-4pm,Deep Work,Research Lab,Deep Work,Career Prep,Kitchen Duty,Open,Open',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv, blocks);
+  assert.ok(changes.length >= 10);
+
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.slotIndex === 0);
+  assert.ok(monMorning);
+  assert.equal(monMorning.newLabel, 'Study');
+  assert.equal(monMorning.newCategorySlug, 'study');
+  assert.equal(monMorning.currentLabel, 'Open');
+
+  const friAfternoon = changes.find((c) => c.dayOfWeek === 4 && c.slotIndex === 3);
+  assert.ok(friAfternoon);
+  assert.equal(friAfternoon.newLabel, 'Kitchen Duty');
+  assert.equal(friAfternoon.newCategorySlug, 'kitchen');
+  assert.equal(friAfternoon.isKitchenOverride, true);
+});
+
+test('importTimetableFromDocument sends PDF inlineData to gemini-2.5-flash and returns VoiceCommandResult', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedBody = null;
+
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      summary: 'Imported 2 blocks from semester.pdf.',
+                      spokenReply: 'I extracted 2 timetable blocks from your PDF.',
+                      proposedChanges: [
+                        {
+                          dayOfWeek: 0,
+                          slotIndex: 0,
+                          newLabel: 'Algorithms Lecture',
+                          newCategorySlug: 'study',
+                          notes: 'Room 101',
+                          reason: 'Monday 9am-12pm',
+                        },
+                        {
+                          dayOfWeek: 2,
+                          slotIndex: 3,
+                          newLabel: 'Capstone Lab',
+                          newCategorySlug: 'fyp',
+                          notes: 'Lab B',
+                          reason: 'Wednesday 2pm-4pm',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    };
+  };
+
+  try {
+    const res = await importTimetableFromDocument({
+      fileName: 'semester.pdf',
+      mimeType: 'application/pdf',
+      base64: 'JVBERi0xLjQK',
+      blocks: createDefaultBlocks(),
+      settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaPdfKey123' },
+    });
+
+    assert.equal(
+      capturedUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+    );
+    assert.equal(capturedBody.contents[0].parts[1].inlineData.mimeType, 'application/pdf');
+    assert.equal(capturedBody.contents[0].parts[1].inlineData.data, 'JVBERi0xLjQK');
+    assert.equal(res.intent, 'rebalance_kitchen');
+    assert.equal(res.usedLlm, true);
+    assert.equal(res.requiresConfirmation, true);
+    assert.equal(res.proposedChanges.length, 2);
+    assert.equal(res.proposedChanges[0].newLabel, 'Algorithms Lecture');
+    assert.equal(res.proposedChanges[1].newCategorySlug, 'fyp');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('importTimetableFromDocument uses Gemma 4 for CSV when useGemma+apiKey are set, and falls back offline otherwise', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+
+  globalThis.fetch = async (url) => {
+    capturedUrl = String(url);
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      summary: 'Gemma mapped 1 block from schedule.csv.',
+                      spokenReply: 'Mapped 1 block using Gemma.',
+                      proposedChanges: [
+                        {
+                          dayOfWeek: 1,
+                          slotIndex: 1,
+                          newLabel: 'Deep Work',
+                          newCategorySlug: 'dfn-dev',
+                          notes: '',
+                          reason: 'Tuesday 12pm',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+    };
+  };
+
+  try {
+    const gemmaRes = await importTimetableFromDocument({
+      fileName: 'schedule.csv',
+      mimeType: 'text/csv',
+      textContent: 'Time,Mon,Tue\n12pm,Open,Deep Work',
+      blocks: createDefaultBlocks(),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        apiKey: 'AIzaGemmaKey',
+        model: 'gemma-4-26b-a4b-it',
+        useGemma: true,
+      },
+    });
+    assert.equal(
+      capturedUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemma-4-26b-a4b-it:generateContent'
+    );
+    assert.equal(gemmaRes.usedLlm, true);
+    assert.equal(gemmaRes.proposedChanges.length, 1);
+    assert.equal(gemmaRes.proposedChanges[0].newCategorySlug, 'dfn-dev');
+
+    const offlineRes = await importTimetableFromDocument({
+      fileName: 'schedule.csv',
+      mimeType: 'text/csv',
+      textContent: 'Time,Mon,Tue\n12pm,Study,Deep Work',
+      blocks: createDefaultBlocks(),
+      settings: { ...DEFAULT_SETTINGS, apiKey: '' },
+    });
+    assert.equal(offlineRes.usedLlm, false);
+    assert.equal(offlineRes.intent, 'rebalance_kitchen');
+    assert.equal(offlineRes.proposedChanges.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -1,0 +1,574 @@
+/**
+ * Document-to-Timetable Import Engine for Cadence Mobile.
+ * Supports .pdf (Gemini 2.5 Flash multimodal), .docx (JSZip XML extraction),
+ * .xlsx / .xls (SheetJS), and .csv / .tsv / .txt (Gemma 4 or offline parser).
+ *
+ * Pure ES6 JavaScript (zero React Native imports) so it runs in Expo & Node tests.
+ */
+
+import * as XLSX from 'xlsx';
+import JSZip from 'jszip';
+import {
+  CATEGORIES,
+  CATEGORY_BY_SLUG,
+  DAYS,
+  SLOTS,
+  VALID_CATEGORY_SLUGS,
+} from '../data/seed.js';
+import { AI_STUDIO_BASE_URL, extractJsonObject } from './gemmaStudio.js';
+
+const DAY_ALIASES = {
+  mon: 0,
+  monday: 0,
+  tue: 1,
+  tues: 1,
+  tuesday: 1,
+  wed: 2,
+  wednesday: 2,
+  thu: 3,
+  thur: 3,
+  thurs: 3,
+  thursday: 3,
+  fri: 4,
+  friday: 4,
+  sat: 5,
+  saturday: 5,
+  sun: 6,
+  sunday: 6,
+};
+
+const CATEGORY_HINTS = [
+  ['kitchen', ['kitchen', 'cook', 'cooking', 'meal prep', 'dishes']],
+  ['meals', ['lunch', 'dinner', 'breakfast', 'brunch', 'supper', 'meal']],
+  ['dfn-founder', ['founder', 'strategy', 'pitch', 'roadmap', 'investor', 'outreach']],
+  ['dfn-dev', ['deep work', 'dev mode', 'dfn', 'coding', 'code', 'software', 'api', 'backend', 'frontend', 'build']],
+  ['fyp', ['fyp', 'project', 'thesis', 'dissertation', 'research', 'lab']],
+  ['study', ['study', 'lecture', 'class', 'course', 'exam', 'revision', 'homework', 'assignment', 'tutorial']],
+  ['competitions', ['competition', 'practice', 'kaggle', 'hackathon', 'contest', 'leetcode']],
+  ['career', ['career', 'interview', 'resume', 'cv', 'internship', 'job', 'portfolio']],
+  ['asc', ['community', 'club', 'society', 'meeting', 'committee', 'asc']],
+  ['reading', ['reading', 'read', 'book', 'paper', 'article']],
+  ['buffer', ['buffer', 'admin', 'catch up', 'catch-up', 'cleanup']],
+];
+
+function inferCategorySlug(label) {
+  const lower = String(label || '').trim().toLowerCase();
+  if (!lower) return 'personal';
+  if (VALID_CATEGORY_SLUGS.has(lower)) return lower;
+  for (const [slug, keywords] of CATEGORY_HINTS) {
+    if (keywords.some((kw) => lower.includes(kw))) {
+      return slug;
+    }
+  }
+  return 'personal';
+}
+
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function decodeBase64ToUtf8(base64) {
+  const clean = String(base64 || '').replace(/\s+/g, '');
+  if (!clean) return '';
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(clean, 'base64').toString('utf8');
+  }
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+/**
+ * Extract table rows (<w:tr>) and paragraphs (<w:p>) from a .docx base64 archive.
+ */
+export async function extractDocxText(base64) {
+  const zip = await JSZip.loadAsync(String(base64 || ''), { base64: true });
+  const docFile = zip.file('word/document.xml');
+  if (!docFile) {
+    throw new Error('Invalid .docx file: missing word/document.xml');
+  }
+  const xml = await docFile.async('string');
+  const lines = [];
+
+  // Extract <w:tr> table rows first
+  const rowMatches = xml.match(/<w:tr[\s>][\s\S]*?<\/w:tr>/g) || [];
+  for (const rowXml of rowMatches) {
+    const cellMatches = rowXml.match(/<w:tc[\s>][\s\S]*?<\/w:tc>/g) || [];
+    const cells = cellMatches.map((cellXml) => {
+      const textParts = [];
+      const tMatches = cellXml.match(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g) || [];
+      for (const t of tMatches) {
+        const inner = t.replace(/<w:t(?:\s[^>]*)?>/, '').replace(/<\/w:t>$/, '');
+        textParts.push(decodeXmlEntities(inner));
+      }
+      return textParts.join(' ').replace(/\s+/g, ' ').trim();
+    });
+    if (cells.some(Boolean)) {
+      lines.push(cells.join(' | '));
+    }
+  }
+
+  // Also extract standalone paragraphs outside tables
+  const xmlWithoutTables = xml.replace(/<w:tbl[\s>][\s\S]*?<\/w:tbl>/g, '');
+  const pMatches = xmlWithoutTables.match(/<w:p[\s>][\s\S]*?<\/w:p>/g) || [];
+  for (const pXml of pMatches) {
+    const textParts = [];
+    const tMatches = pXml.match(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g) || [];
+    for (const t of tMatches) {
+      const inner = t.replace(/<w:t(?:\s[^>]*)?>/, '').replace(/<\/w:t>$/, '');
+      textParts.push(decodeXmlEntities(inner));
+    }
+    const line = textParts.join('').replace(/\s+/g, ' ').trim();
+    if (line) lines.push(line);
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Extract CSV/text rows from an .xlsx or .xls base64 workbook using SheetJS.
+ */
+export function extractSpreadsheetText(base64) {
+  const wb = XLSX.read(String(base64 || ''), { type: 'base64' });
+  const parts = [];
+  for (const sheetName of wb.SheetNames || []) {
+    const sheet = wb.Sheets[sheetName];
+    if (!sheet) continue;
+    const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
+    if (csv && csv.trim()) {
+      if (wb.SheetNames.length > 1) {
+        parts.push(`# ${sheetName}\n${csv.trim()}`);
+      } else {
+        parts.push(csv.trim());
+      }
+    }
+  }
+  return parts.join('\n\n');
+}
+
+function splitDelimitedRow(line, delimiter) {
+  if (delimiter !== ',') {
+    return line.split(delimiter).map((c) => c.trim());
+  }
+  const cells = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function detectDayIndex(token) {
+  const clean = String(token || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  return DAY_ALIASES[clean] ?? null;
+}
+
+function hourToSlotIndex(hour24) {
+  if (hour24 >= 9 && hour24 <= 11) return 0;
+  if (hour24 === 12) return 1;
+  if (hour24 === 13) return 2;
+  if (hour24 === 14 || hour24 === 15) return 3;
+  if (hour24 === 16) return 4;
+  if (hour24 === 17) return 5;
+  if (hour24 === 18) return 6;
+  if (hour24 === 19) return 7;
+  if (hour24 === 20) return 8;
+  if (hour24 === 21) return 9;
+  if (hour24 === 22) return 10;
+  if (hour24 === 23) return 11;
+  return null;
+}
+
+function parseHourToken(raw, merHint = null) {
+  const m = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const mer = m[3] || merHint;
+  if (mer === 'pm' && h < 12) h += 12;
+  if (mer === 'am' && h === 12) h = 0;
+  return h;
+}
+
+function parseTimeToSlotIndices(timeText) {
+  const clean = String(timeText || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[–—]/g, '-');
+  if (!clean) return [];
+
+  const rangeMatch = clean.match(
+    /(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:-|to)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/
+  );
+  if (rangeMatch) {
+    const endMer = rangeMatch[2].match(/(am|pm)/)?.[1] || null;
+    let startH = parseHourToken(rangeMatch[1], endMer);
+    let endH = parseHourToken(rangeMatch[2], null);
+    if (startH !== null && endH !== null) {
+      if (endH === 0) endH = 24;
+      if (endH < startH && endH <= 12) endH += 12;
+      const slots = new Set();
+      for (let h = startH; h < endH; h += 1) {
+        const s = hourToSlotIndex(h);
+        if (s !== null) slots.add(s);
+      }
+      if (slots.size > 0) return Array.from(slots);
+    }
+  }
+
+  const singleMatch = clean.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/);
+  if (singleMatch) {
+    let h = parseHourToken(singleMatch[1], null);
+    if (h !== null) {
+      if (h >= 1 && h <= 8 && !singleMatch[1].includes('am')) {
+        h += 12;
+      }
+      const s = hourToSlotIndex(h);
+      if (s !== null) return [s];
+    }
+  }
+
+  return [];
+}
+
+function isSkippableCell(label) {
+  const lower = String(label || '').trim().toLowerCase();
+  return !lower || lower === '-' || lower === '—' || lower === 'n/a' || lower === 'none' || lower === 'open';
+}
+
+/**
+ * Deterministic offline parser for CSV, TSV, pipe-delimited tables, and day+time lines.
+ */
+export function parseOfflineTimetableText(text, currentBlocks = []) {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const byKey = new Map(currentBlocks.map((b) => [`${b.dayOfWeek}-${b.slotIndex}`, b]));
+  const changesByKey = new Map();
+
+  let headerDayColumns = null; // Map colIndex -> dayOfWeek (0..6)
+
+  for (const line of lines) {
+    const delimiter = line.includes('|')
+      ? '|'
+      : line.includes('\t')
+      ? '\t'
+      : line.includes(',')
+      ? ','
+      : null;
+
+    if (delimiter) {
+      const cells = splitDelimitedRow(line, delimiter);
+      // Check if this row is a Mon..Sun header row
+      const detectedCols = new Map();
+      cells.forEach((cell, idx) => {
+        const d = detectDayIndex(cell);
+        if (d !== null) detectedCols.set(idx, d);
+      });
+      if (detectedCols.size >= 2) {
+        headerDayColumns = detectedCols;
+        continue;
+      }
+
+      if (headerDayColumns && cells.length >= 2) {
+        const slotIndices = parseTimeToSlotIndices(cells[0]);
+        if (slotIndices.length > 0) {
+          for (const [colIdx, dayOfWeek] of headerDayColumns.entries()) {
+            const rawLabel = (cells[colIdx] || '').trim();
+            if (isSkippableCell(rawLabel)) continue;
+            const cat = inferCategorySlug(rawLabel);
+            for (const slotIndex of slotIndices) {
+              const key = `${dayOfWeek}-${slotIndex}`;
+              const cur = byKey.get(key);
+              changesByKey.set(key, {
+                dayOfWeek,
+                slotIndex,
+                currentLabel: cur?.label || 'Open',
+                newLabel: rawLabel,
+                newCategorySlug: cat,
+                notes: 'Imported from document',
+                isKitchenOverride: cat === 'kitchen',
+                reason: `Mapped from ${DAYS[dayOfWeek].short} ${SLOTS[slotIndex].display}`,
+              });
+            }
+          }
+          continue;
+        }
+      }
+    }
+
+    // Fallback: line-based format e.g. "Monday 9am: Study" or "Fri 2-4pm Kitchen Duty"
+    const lineMatch = line.match(
+      /^(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b[,:\s]+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:\s*(?:-|to)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\s*[:|\-–—]?\s*(.+)$/i
+    );
+    if (lineMatch) {
+      const dayOfWeek = detectDayIndex(lineMatch[1]);
+      const slotIndices = parseTimeToSlotIndices(lineMatch[2]);
+      const rawLabel = lineMatch[3].trim();
+      if (dayOfWeek !== null && slotIndices.length > 0 && !isSkippableCell(rawLabel)) {
+        const cat = inferCategorySlug(rawLabel);
+        for (const slotIndex of slotIndices) {
+          const key = `${dayOfWeek}-${slotIndex}`;
+          const cur = byKey.get(key);
+          changesByKey.set(key, {
+            dayOfWeek,
+            slotIndex,
+            currentLabel: cur?.label || 'Open',
+            newLabel: rawLabel,
+            newCategorySlug: cat,
+            notes: 'Imported from document',
+            isKitchenOverride: cat === 'kitchen',
+            reason: `Parsed from ${DAYS[dayOfWeek].short} line`,
+          });
+        }
+      }
+    }
+  }
+
+  return Array.from(changesByKey.values()).sort(
+    (a, b) => a.dayOfWeek - b.dayOfWeek || a.slotIndex - b.slotIndex
+  );
+}
+
+function buildImportPrompt(extractedText = null) {
+  const categoryList = CATEGORIES.map((c) => c.slug).join(', ');
+  const slotList = SLOTS.map((s) => `${s.slotIndex}: ${s.startTime}-${s.endTime}`).join(', ');
+  const lines = [
+    'You are Cadence, a timetable import assistant.',
+    'Extract the weekly schedule from the provided document and respond with ONE raw JSON object only (no markdown fences).',
+    '',
+    'RULES:',
+    `- Valid newCategorySlug values: ${categoryList}.`,
+    '- dayOfWeek is integer 0..6 (Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6).',
+    `- slotIndex is integer 0..11 (${slotList}).`,
+    '- Skip empty or "Open" slots; only include slots that have an activity.',
+    '',
+    'JSON SCHEMA:',
+    '{',
+    '  "summary": string,',
+    '  "spokenReply": string,',
+    '  "proposedChanges": [{"dayOfWeek": int, "slotIndex": int, "newLabel": string, "newCategorySlug": string, "notes": string, "reason": string}]',
+    '}',
+  ];
+  if (extractedText) {
+    lines.push('', 'EXTRACTED DOCUMENT TEXT:', extractedText.slice(0, 14000));
+  }
+  return lines.join('\n');
+}
+
+function normalizeLlmProposedChanges(rawChanges, blocks) {
+  const byKey = new Map(blocks.map((b) => [`${b.dayOfWeek}-${b.slotIndex}`, b]));
+  const seen = new Set();
+  const valid = [];
+  for (const ch of Array.isArray(rawChanges) ? rawChanges : []) {
+    if (!ch || typeof ch !== 'object') continue;
+    const d = Number(ch.dayOfWeek);
+    const s = Number(ch.slotIndex);
+    if (!Number.isInteger(d) || d < 0 || d > 6) continue;
+    if (!Number.isInteger(s) || s < 0 || s > 11) continue;
+    const key = `${d}-${s}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const rawCat = String(ch.newCategorySlug || '').trim().toLowerCase();
+    const newLabel = String(ch.newLabel || '').trim();
+    const cat = VALID_CATEGORY_SLUGS.has(rawCat) ? rawCat : inferCategorySlug(newLabel);
+    const cur = byKey.get(key);
+    valid.push({
+      dayOfWeek: d,
+      slotIndex: s,
+      currentLabel: cur?.label || 'Open',
+      newLabel: newLabel || CATEGORY_BY_SLUG[cat].name,
+      newCategorySlug: cat,
+      notes: String(ch.notes || 'Imported from document').trim(),
+      isKitchenOverride: cat === 'kitchen',
+      reason: String(ch.reason || `Imported ${DAYS[d].short} ${SLOTS[s].display}`).trim(),
+    });
+  }
+  return valid;
+}
+
+async function callAIStudio({ apiKey, model, parts }) {
+  const url = `${AI_STUDIO_BASE_URL}/${encodeURIComponent(model)}:generateContent`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': String(apiKey || '').trim(),
+    },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig: { temperature: 0.15, maxOutputTokens: 4096 },
+    }),
+  });
+  const raw = await res.text();
+  const parsed = raw ? JSON.parse(raw) : null;
+  if (!res.ok) {
+    throw new Error(parsed?.error?.message || `HTTP ${res.status} ${res.statusText || ''}`.trim());
+  }
+  const text = (parsed?.candidates?.[0]?.content?.parts || [])
+    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('')
+    .trim();
+  return extractJsonObject(text);
+}
+
+function getFileExtension(fileName, mimeType) {
+  const match = String(fileName || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  if (match) return match[1];
+  const mime = String(mimeType || '').toLowerCase();
+  if (mime.includes('pdf')) return 'pdf';
+  if (mime.includes('wordprocessingml') || mime.includes('docx')) return 'docx';
+  if (mime.includes('spreadsheetml') || mime.includes('xlsx')) return 'xlsx';
+  if (mime.includes('ms-excel')) return 'xls';
+  if (mime.includes('csv')) return 'csv';
+  if (mime.includes('tab-separated')) return 'tsv';
+  return 'txt';
+}
+
+/**
+ * Import a timetable from .pdf, .docx, .xlsx, .xls, .csv, .tsv, or .txt.
+ * Returns a VoiceCommandResult compatible with ActionCard & executeCommandResult.
+ */
+export async function importTimetableFromDocument({
+  fileName = 'timetable',
+  mimeType = '',
+  base64 = '',
+  textContent = '',
+  blocks = [],
+  settings = {},
+}) {
+  const t0 = Date.now();
+  const ext = getFileExtension(fileName, mimeType);
+  const apiKey = String(settings?.apiKey || '').trim();
+
+  if (ext === 'pdf') {
+    if (!apiKey) {
+      return {
+        intent: 'query',
+        usedLlm: false,
+        model: 'local-offline',
+        latencyMs: Date.now() - t0,
+        transcript: `Import ${fileName}`,
+        spokenReply:
+          'Add your Google AI Studio API key in Settings to import PDF timetables, or upload a CSV, Excel, or Word file for instant offline import.',
+        summary: 'API key required for PDF timetable extraction.',
+        requiresConfirmation: false,
+        needsApiKey: true,
+      };
+    }
+
+    const json = await callAIStudio({
+      apiKey,
+      model: 'gemini-2.5-flash',
+      parts: [
+        { text: buildImportPrompt() },
+        { inlineData: { mimeType: 'application/pdf', data: base64 } },
+      ],
+    });
+    const proposedChanges = normalizeLlmProposedChanges(json.proposedChanges, blocks);
+    const summary =
+      json.summary ||
+      `Extracted ${proposedChanges.length} timetable block${proposedChanges.length === 1 ? '' : 's'} from ${fileName}.`;
+    return {
+      intent: 'rebalance_kitchen',
+      usedLlm: true,
+      model: 'gemini-2.5-flash',
+      latencyMs: Date.now() - t0,
+      transcript: `Imported ${fileName}`,
+      proposedChanges,
+      requiresConfirmation: true,
+      summary,
+      spokenReply: json.spokenReply || summary,
+    };
+  }
+
+  let extractedText = String(textContent || '');
+  if (!extractedText) {
+    if (ext === 'docx') {
+      extractedText = await extractDocxText(base64);
+    } else if (ext === 'xlsx' || ext === 'xls') {
+      extractedText = extractSpreadsheetText(base64);
+    } else {
+      extractedText = decodeBase64ToUtf8(base64);
+    }
+  }
+
+  if (settings?.useGemma && apiKey && extractedText.trim()) {
+    const model = settings.model || 'gemma-4-26b-a4b-it';
+    try {
+      const json = await callAIStudio({
+        apiKey,
+        model,
+        parts: [{ text: buildImportPrompt(extractedText) }],
+      });
+      const proposedChanges = normalizeLlmProposedChanges(json.proposedChanges, blocks);
+      if (proposedChanges.length > 0) {
+        const summary =
+          json.summary ||
+          `Extracted ${proposedChanges.length} timetable block${proposedChanges.length === 1 ? '' : 's'} from ${fileName}.`;
+        return {
+          intent: 'rebalance_kitchen',
+          usedLlm: true,
+          model,
+          latencyMs: Date.now() - t0,
+          transcript: `Imported ${fileName}`,
+          proposedChanges,
+          requiresConfirmation: true,
+          summary,
+          spokenReply: json.spokenReply || summary,
+        };
+      }
+    } catch {
+      // Fall back to deterministic offline parser
+    }
+  }
+
+  const proposedChanges = parseOfflineTimetableText(extractedText, blocks);
+  const summary =
+    proposedChanges.length > 0
+      ? `Parsed ${proposedChanges.length} timetable block${proposedChanges.length === 1 ? '' : 's'} from ${fileName}.`
+      : `No timetable slots matched in ${fileName}. Check that days (Mon–Sun) and times (9am–11pm) are included.`;
+
+  return {
+    intent: proposedChanges.length > 0 ? 'rebalance_kitchen' : 'query',
+    usedLlm: false,
+    model: 'local-offline',
+    latencyMs: Date.now() - t0,
+    transcript: `Imported ${fileName}`,
+    proposedChanges,
+    requiresConfirmation: proposedChanges.length > 0,
+    summary,
+    spokenReply: summary,
+  };
+}

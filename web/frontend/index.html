@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Cadence — Local-first personal timetable, focus tracker, task manager, and on-demand Gemma productivity OS." />
+  <title>Cadence — Personal Timetable &amp; Focus OS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('cadence_theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <button type="button" id="brand-home-btn" class="brand-mark" title="Go to Today">
+            <img src="/logo.png" alt="Cadence" class="brand-logo" />
+            <span class="brand-text">Cadence</span>
+          </button>
+          <button type="button" id="sidebar-collapse-btn" class="icon-btn icon-btn-subtle" aria-label="Collapse sidebar" title="Collapse sidebar">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+        </div>
+
+        <div class="live-clock-bar" aria-live="off">
+          <span id="sidebar-day-label" class="live-day">Monday</span>
+          <span class="clock-sep" aria-hidden="true">·</span>
+          <span id="sidebar-clock" class="live-clock tabular-nums">09:00</span>
+        </div>
+
+        <button type="button" id="quick-capture-trigger" class="quick-capture-btn">
+          <span class="qc-left">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Quick Capture</span>
+          </span>
+          <kbd class="kbd-hint">K</kbd>
+        </button>
+      </div>
+
+      <nav class="nav-list" aria-label="Views">
+        <button type="button" class="nav-item is-active" data-view="today">
+          <span class="nav-icon" data-icon="sun"></span>
+          <span class="nav-label">Today</span>
+          <kbd class="kbd-hint">1</kbd>
+        </button>
+        <button type="button" class="nav-item" data-view="timetable">
+          <span class="nav-icon" data-icon="calendar"></span>
+          <span class="nav-label">Timetable</span>
+          <kbd class="kbd-hint">2</kbd>
+        </button>
+        <button type="button" class="nav-item" data-view="tasks">
+          <span class="nav-icon" data-icon="check-square"></span>
+          <span class="nav-label">Tasks</span>
+          <span id="nav-tasks-count" class="nav-badge tabular-nums" hidden>0</span>
+          <kbd class="kbd-hint">3</kbd>
+        </button>
+        <button type="button" class="nav-item" data-view="analytics">
+          <span class="nav-icon" data-icon="bar-chart"></span>
+          <span class="nav-label">Analytics</span>
+          <kbd class="kbd-hint">4</kbd>
+        </button>
+        <button type="button" class="nav-item" data-view="gemma">
+          <span class="nav-icon" data-icon="sparkles"></span>
+          <span class="nav-label">Gemma Studio</span>
+          <kbd class="kbd-hint">5</kbd>
+        </button>
+      </nav>
+
+      <!-- Pinned Live Focus Timer Mini-Widget (visible when timer is active on another view) -->
+      <div id="sidebar-timer-widget" class="sidebar-timer-widget" hidden>
+        <div class="mini-timer-head">
+          <span class="mini-timer-pulse" aria-hidden="true"></span>
+          <span id="mini-timer-label" class="mini-timer-label">Focus Session</span>
+        </div>
+        <div class="mini-timer-body">
+          <span id="mini-timer-clock" class="mini-timer-clock tabular-nums">50:00</span>
+          <div class="mini-timer-actions">
+            <button type="button" id="mini-timer-toggle" class="mini-timer-btn" title="Pause / Resume" aria-label="Pause or resume focus timer"></button>
+            <button type="button" id="mini-timer-open" class="mini-timer-btn" title="Return to Focus Timer" aria-label="Go to Focus Timer">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M7 7h10v10"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button type="button" id="gemma-status-pill" class="gemma-pill" title="Gemma Engine status — click to open Gemma Studio">
+          <span class="status-dot status-sleeping" id="gemma-pill-dot" aria-hidden="true"></span>
+          <span class="gemma-pill-text">
+            <span class="gemma-pill-title">Gemma</span>
+            <span id="gemma-pill-state" class="gemma-pill-state tabular-nums">Checking…</span>
+          </span>
+        </button>
+
+        <div class="sidebar-utility-row">
+          <button type="button" id="settings-open-btn" class="utility-btn" title="Settings">
+            <span data-icon="sliders"></span>
+            <span class="utility-label">Settings</span>
+          </button>
+          <button type="button" id="theme-toggle-btn" class="utility-btn utility-btn-icon-only" title="Toggle Light / Dark theme" aria-label="Toggle Light or Dark theme">
+            <span id="theme-toggle-icon"></span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Mobile Header -->
+    <header class="mobile-header">
+      <div class="mobile-header-left">
+        <span class="brand-glyph brand-glyph-sm" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="4" width="18" height="16" rx="3.5" stroke="currentColor" stroke-width="1.75"/>
+            <path d="M8 9.5H16M8 14H13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            <circle cx="16.5" cy="14" r="1.5" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-text">Cadence</span>
+      </div>
+      <div class="mobile-header-actions">
+        <button type="button" id="mobile-capture-btn" class="icon-btn" aria-label="Quick capture" title="Quick capture">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button type="button" id="mobile-theme-btn" class="icon-btn" aria-label="Toggle theme" title="Toggle theme"></button>
+        <button type="button" id="mobile-settings-btn" class="icon-btn" aria-label="Settings" title="Settings"></button>
+      </div>
+    </header>
+
+    <!-- Main Workspace Viewport -->
+    <main id="main-content" class="main-content" tabindex="-1">
+      <div id="view-root" class="view-root">
+        <div class="boot-skeleton">
+          <div class="skeleton-bar skeleton-title"></div>
+          <div class="skeleton-bar skeleton-hero"></div>
+          <div class="skeleton-grid">
+            <div class="skeleton-bar skeleton-card"></div>
+            <div class="skeleton-bar skeleton-card"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-nav" aria-label="Mobile navigation">
+      <button type="button" class="mobile-nav-item is-active" data-view="today">
+        <span data-icon="sun"></span>
+        <span>Today</span>
+      </button>
+      <button type="button" class="mobile-nav-item" data-view="timetable">
+        <span data-icon="calendar"></span>
+        <span>Timetable</span>
+      </button>
+      <button type="button" class="mobile-nav-item" data-view="tasks">
+        <span data-icon="check-square"></span>
+        <span>Tasks</span>
+      </button>
+      <button type="button" class="mobile-nav-item" data-view="analytics">
+        <span data-icon="bar-chart"></span>
+        <span>Analytics</span>
+      </button>
+      <button type="button" class="mobile-nav-item" data-view="gemma">
+        <span data-icon="sparkles"></span>
+        <span>Gemma</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal & Slide-over Root -->
+  <div id="modal-root" class="modal-root" aria-live="polite"></div>
+
+  <!-- Toast Notification Stack -->
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
