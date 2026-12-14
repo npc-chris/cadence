@@ -374,7 +374,7 @@ export default function SettingsSheet({
                 <View style={styles.toggleRow}>
                   <View style={{ flex: 1, paddingRight: 12 }}>
                     <Text style={[styles.toggleLabel, { color: theme.ink }]}>
-                      Use Gemma AI Studio
+                      Use OpenRouter AI
                     </Text>
                     <Text style={[styles.toggleSub, { color: theme.inkSecondary }]}>
                       Turn off to run strictly with offline local routing
@@ -402,7 +402,7 @@ export default function SettingsSheet({
                       Speak Replies Aloud
                     </Text>
                     <Text style={[styles.toggleSub, { color: theme.inkSecondary }]}>
-                      Uses Gemini 3.8 Flash neural speech (offline device fallback)
+                      Uses OpenRouter free speech (fish-audio/s3-pro:free, device fallback)
                     </Text>
                   </View>
                   <Switch
@@ -423,7 +423,7 @@ export default function SettingsSheet({
                   ]}
                 >
                   <Text style={[styles.voicePickerLabel, { color: theme.inkSecondary }]}>
-                    Neural Speech Voice (Gemini 3.8 Flash TTS)
+                    Speech Voice (OpenRouter / Device)
                   </Text>
                   <View style={styles.voiceChipRow}>
                     {TTS_VOICES.map((v) => {

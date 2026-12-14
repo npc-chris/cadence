@@ -1982,6 +1982,84 @@ export function pcmBase64ToWavBase64(pcmBase64, sampleRate = 24000) {
 }
 
 /**
+ * Generate natural neural speech via OpenRouter's speech endpoint
+ * (`fish-audio/s3-pro:free`), returning { audioBase64, mimeType, model, voiceName, latencyMs }.
+ */
+export async function synthesizeSpeechWithOpenRouter({
+  apiKey,
+  text,
+  voiceName = 'Kore',
+  ttsModel = 'fish-audio/s3-pro:free',
+}) {
+  const key = String(apiKey || '').trim();
+  const cleanText = String(text || '').trim();
+  if (!key) {
+    throw new Error('OpenRouter API key is required for neural speech');
+  }
+  if (!cleanText) {
+    throw new Error('No text provided for speech synthesis');
+  }
+
+  const t0 = nowMs();
+  const targetModel =
+    ttsModel && ttsModel !== 'device-speech' && !ttsModel.startsWith('gemini-')
+      ? ttsModel
+      : 'fish-audio/s3-pro:free';
+  const url = `${OPENROUTER_BASE_URL}/audio/speech`;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 25000) : null;
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+        'HTTP-Referer': 'https://cadence-app-liart.vercel.app',
+        'X-Title': 'Cadence',
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        input: cleanText,
+        voice: String(voiceName || 'Kore').toLowerCase(),
+        response_format: 'mp3',
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!response.ok) {
+      const rawErr = await response.text();
+      let parsed = null;
+      try {
+        parsed = rawErr ? JSON.parse(rawErr) : null;
+      } catch {
+        parsed = null;
+      }
+      throw new Error(
+        parsed?.error?.message ||
+          parsed?.message ||
+          `HTTP ${response.status} ${response.statusText || ''}`.trim()
+      );
+    }
+
+    const buf = await response.arrayBuffer();
+    const audioBase64 = encodeBytesToBase64(new Uint8Array(buf));
+    if (!audioBase64) {
+      throw new Error('OpenRouter speech returned empty audio');
+    }
+    return {
+      audioBase64,
+      mimeType: 'audio/mpeg',
+      model: targetModel,
+      voiceName: String(voiceName || 'Kore'),
+      latencyMs: Math.max(1, nowMs() - t0),
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
  * Generate natural neural speech via Google AI Studio's free-tier Gemini TTS model.
  * Returns { audioBase64, mimeType, model, voiceName, latencyMs }.
  */

@@ -714,7 +714,7 @@ export default function VoiceScreen({
                 { color: isUsingGemma ? theme.accent : theme.amber },
               ]}
             >
-              {isUsingGemma ? 'Gemma 4 · Ready' : 'Offline · Add Key'}
+              {isUsingGemma ? 'OpenRouter · Ready' : 'Offline · Add Key'}
             </Text>
           </Pressable>
 

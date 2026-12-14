@@ -165,7 +165,7 @@ export const DEFAULT_SETTINGS = {
   apiKey: '',
   model: 'openrouter/free',
   sttModel: 'fish-audio/transcribe-2-pro:free',
-  ttsModel: 'device-speech',
+  ttsModel: 'fish-audio/s3-pro:free',
   voiceName: 'Kore',
   useGemma: true,
   speakReplies: false,

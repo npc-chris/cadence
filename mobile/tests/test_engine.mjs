@@ -2285,3 +2285,34 @@ test('transcribeAudioWithAIStudio routes non-AIza keys to OpenRouter fish-audio/
     globalThis.fetch = originalFetch;
   }
 });
+
+test('synthesizeSpeechWithOpenRouter calls OpenRouter /audio/speech with fish-audio/s3-pro:free', async () => {
+  const { synthesizeSpeechWithOpenRouter } = await import('../src/services/gemmaStudio.js');
+  const originalFetch = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, headers: init.headers, body: JSON.parse(init.body) };
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => new Uint8Array([73, 68, 51, 3]).buffer,
+    };
+  };
+
+  try {
+    const res = await synthesizeSpeechWithOpenRouter({
+      apiKey: 'sk-or-v1-test-key',
+      text: 'Focus session started',
+      voiceName: 'Fenrir',
+    });
+
+    assert.equal(captured.url, 'https://openrouter.ai/api/v1/audio/speech');
+    assert.equal(captured.headers.Authorization, 'Bearer sk-or-v1-test-key');
+    assert.equal(captured.body.model, 'fish-audio/s3-pro:free');
+    assert.equal(captured.body.voice, 'fenrir');
+    assert.equal(res.mimeType, 'audio/mpeg');
+    assert.ok(res.audioBase64.length > 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

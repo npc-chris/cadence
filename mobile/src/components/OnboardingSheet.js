@@ -228,8 +228,8 @@ export default function OnboardingSheet({
 
                 <Text style={[styles.hintText, { color: theme.inkMuted }]}>
                   • Categories (like Study, Deep Work, Gym) are auto-created from your cells.
-                  {'\n'}• Supported time rows: 9am–12pm, 12–1pm, 1–2pm, 2–4pm, 4–5pm … 11pm–12am.
-                  {'\n'}• PDF uploads use Gemini 3.8 Flash; CSV, Excel &amp; Word also work offline.
+                  {'\n'}• Supported time rows: any custom range (e.g. 7:30am–8:45am, 9am–12pm).
+                  {'\n'}• PDF uploads use OpenRouter; CSV, Excel &amp; Word also work offline.
                 </Text>
 
                 <View style={styles.inlineBtns}>

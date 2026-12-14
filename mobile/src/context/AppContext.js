@@ -213,9 +213,10 @@ export function AppProvider({ children }) {
           }
           if (
             !hydratedSettings.ttsModel ||
+            hydratedSettings.ttsModel === 'device-speech' ||
             hydratedSettings.ttsModel.startsWith('gemini-')
           ) {
-            hydratedSettings.ttsModel = 'device-speech';
+            hydratedSettings.ttsModel = 'fish-audio/s3-pro:free';
           }
         }
         if (hydratedSettings.flexDays === undefined && Array.isArray(hydratedSettings.kitchenDays)) {
