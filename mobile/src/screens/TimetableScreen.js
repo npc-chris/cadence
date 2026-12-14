@@ -109,31 +109,6 @@ export default function TimetableScreen({
     return map;
   }, [blocks]);
 
-  const kitchenPreset = useMemo(() => {
-    return (presets || []).find(
-      (p) =>
-        p.id === 'weekend-kitchen' ||
-        (p.name || '').toLowerCase().includes('kitchen')
-    );
-  }, [presets]);
-
-  const handleApplyPreset = async (preset) => {
-    if (!preset) return;
-    hapticSelection();
-    await applyPreset(preset.id);
-    if (onToast) onToast(`Switched to ${preset.name}`);
-  };
-
-  const handleSavePreset = async () => {
-    const clean = presetName.trim();
-    if (!clean) return;
-    hapticSuccess();
-    await savePreset(clean, 'Saved custom week schedule');
-    setPresetName('');
-    setSavingPreset(false);
-    if (onToast) onToast(`Saved preset "${clean}"`);
-  };
-
   const handleUndo = async () => {
     hapticLight();
     await undoBlockChanges();

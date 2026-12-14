@@ -393,6 +393,7 @@ const styles = StyleSheet.create({
   },
   body: {
     padding: 18,
+    paddingBottom: 26,
     gap: 12,
   },
   title: {

@@ -12,7 +12,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import {
-  CATEGORIES,
   RADIUS,
   TABULAR_NUMS,
   cardShadow,
@@ -26,10 +25,6 @@ import {
   hapticSuccess,
 } from '../theme/tokens';
 
-const FOCUS_CATEGORIES = CATEGORIES.filter(
-  (c) => !['meals', 'personal'].includes(c.slug)
-);
-
 const MODES = [
   { key: 'block', label: 'Current Block' },
   { key: 'pomodoro', label: 'Pomodoro' },
@@ -39,6 +34,7 @@ const MODES = [
 export default function FocusScreen({ theme, onToast }) {
   const {
     tasks,
+    categories,
     timer,
     settings,
     currentBlockInfo,
@@ -282,7 +278,7 @@ export default function FocusScreen({ theme, onToast }) {
           <View
             style={[
               styles.activeCatPill,
-              { backgroundColor: getCategoryTint(activeCat.slug, isDark) },
+              { backgroundColor: getCategoryTint(activeCat.slug, isDark, categories) },
             ]}
           >
             <View style={[styles.catDot, { backgroundColor: activeCat.color }]} />
@@ -542,46 +538,51 @@ export default function FocusScreen({ theme, onToast }) {
         ) : null}
 
         {/* Category Selector Strip */}
-        <View style={styles.selectorSection}>
-          <Text style={[styles.selectorTitle, { color: theme.inkSecondary }]}>
-            Category
-          </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipRow}
-          >
-            {FOCUS_CATEGORIES.map((cat) => {
-              const active = cat.slug === activeCategorySlug;
-              return (
-                <Pressable
-                  key={cat.slug}
-                  onPress={() => handleSelectCategory(cat.slug)}
-                  style={({ pressed }) => [
-                    styles.selectChip,
-                    {
-                      backgroundColor: active
-                        ? getCategoryTint(cat.slug, isDark)
-                        : theme.surface,
-                      borderColor: active ? cat.color : theme.border,
-                      transform: [{ scale: pressed ? 0.97 : 1 }],
-                    },
-                  ]}
-                >
-                  <View style={[styles.catDot, { backgroundColor: cat.color }]} />
-                  <Text
-                    style={[
-                      styles.selectChipText,
-                      { color: active ? cat.color : theme.ink },
-                    ]}
-                  >
-                    {cat.shortName}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
+        {/* Category Selector (shown when custom categories exist) */}
+        {(categories || []).filter((c) => c.slug !== 'personal').length > 0 ? (
+          <View style={styles.selectorSection}>
+            <Text style={[styles.selectorTitle, { color: theme.inkSecondary }]}>
+              Category
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+            >
+              {(categories || [])
+                .filter((c) => c.slug !== 'personal')
+                .map((cat) => {
+                  const active = cat.slug === activeCategorySlug;
+                  return (
+                    <Pressable
+                      key={cat.slug}
+                      onPress={() => handleSelectCategory(cat.slug)}
+                      style={({ pressed }) => [
+                        styles.selectChip,
+                        {
+                          backgroundColor: active
+                            ? getCategoryTint(cat.slug, isDark, categories)
+                            : theme.surface,
+                          borderColor: active ? cat.color : theme.border,
+                          transform: [{ scale: pressed ? 0.97 : 1 }],
+                        },
+                      ]}
+                    >
+                      <View style={[styles.catDot, { backgroundColor: cat.color }]} />
+                      <Text
+                        style={[
+                          styles.selectChipText,
+                          { color: active ? cat.color : theme.ink },
+                        ]}
+                      >
+                        {cat.shortName || cat.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Attach Active Task Selector */}
         <View style={styles.selectorSection}>
