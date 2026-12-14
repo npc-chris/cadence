@@ -70,7 +70,23 @@ function decodeXmlEntities(str) {
 }
 
 function decodeBase64ToUtf8(base64) {
-  const clean = String(base64 || '').replace(/\s+/g, '');
+  let raw = String(base64 || '').trim();
+  if (raw.startsWith('data:')) {
+    const b64Idx = raw.indexOf(';base64,');
+    if (b64Idx !== -1) {
+      raw = raw.slice(b64Idx + 8);
+    } else {
+      const commaIdx = raw.indexOf(',');
+      if (commaIdx !== -1) {
+        try {
+          return decodeURIComponent(raw.slice(commaIdx + 1));
+        } catch {
+          return raw.slice(commaIdx + 1);
+        }
+      }
+    }
+  }
+  const clean = raw.replace(/\s+/g, '');
   if (!clean) return '';
   if (typeof Buffer !== 'undefined') {
     return Buffer.from(clean, 'base64').toString('utf8');

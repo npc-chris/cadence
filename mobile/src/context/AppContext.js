@@ -73,12 +73,20 @@ function blobToBase64(blob) {
 
 async function readPickedFileBase64(pickedFile) {
   if (!pickedFile) return '';
-  if (pickedFile.base64) return pickedFile.base64;
+  if (pickedFile.base64) {
+    const raw = String(pickedFile.base64);
+    const idx = raw.indexOf(';base64,');
+    return idx !== -1 ? raw.slice(idx + 8) : raw;
+  }
   if (Platform.OS === 'web' && pickedFile.file) {
     return blobToBase64(pickedFile.file);
   }
   const uri = pickedFile.uri;
   if (!uri) return '';
+  if (uri.startsWith('data:')) {
+    const idx = uri.indexOf(';base64,');
+    if (idx !== -1) return uri.slice(idx + 8);
+  }
   if (Platform.OS !== 'web') {
     try {
       if (typeof FileSystem.File === 'function') {
@@ -1327,6 +1335,7 @@ export function AppProvider({ children }) {
       ready,
       blocks,
       tasks,
+      categories,
       sessions,
       checkins,
       presets,
