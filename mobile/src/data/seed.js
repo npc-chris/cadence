@@ -90,8 +90,8 @@ export const TTS_VOICES = [
 export const DEFAULT_SETTINGS = {
   apiKey: '',
   model: 'gemma-4-26b-a4b-it',
-  sttModel: 'gemini-2.5-flash',
-  ttsModel: 'gemini-2.5-flash-preview-tts',
+  sttModel: 'gemini-3.8-flash',
+  ttsModel: 'gemini-3.8-flash-tts',
   voiceName: 'Kore',
   useGemma: true,
   speakReplies: false,

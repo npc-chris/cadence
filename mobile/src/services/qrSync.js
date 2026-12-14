@@ -17,7 +17,7 @@ import {
 } from '../data/seed.js';
 
 export const DEFAULT_SYNC_BASE_URL =
-  'https://cadence-c4a7dbpw1-chris-udonsis-projects-83727d3b.vercel.app';
+  'https://cadence-app-liart.vercel.app';
 
 const B64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

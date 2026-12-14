@@ -490,7 +490,7 @@ export async function importTimetableFromDocument({
 
     const json = await callAIStudio({
       apiKey,
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       parts: [
         { text: buildImportPrompt() },
         { inlineData: { mimeType: 'application/pdf', data: base64 } },
@@ -503,7 +503,7 @@ export async function importTimetableFromDocument({
     return {
       intent: 'rebalance_kitchen',
       usedLlm: true,
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       latencyMs: Date.now() - t0,
       transcript: `Imported ${fileName}`,
       proposedChanges,

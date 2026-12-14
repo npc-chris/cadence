@@ -291,7 +291,7 @@ export async function transcribeAudioWithAIStudio({
   apiKey,
   audioBase64,
   mimeType = 'audio/mp4',
-  sttModel = 'gemini-2.5-flash',
+  sttModel = 'gemini-3.8-flash',
 }) {
   const t0 = nowMs();
   if (!audioBase64 || typeof audioBase64 !== 'string') {
@@ -1589,7 +1589,7 @@ export async function synthesizeSpeechWithAIStudio({
   apiKey,
   text,
   voiceName = 'Kore',
-  ttsModel = 'gemini-2.5-flash-preview-tts',
+  ttsModel = 'gemini-3.8-flash-tts',
 }) {
   const key = String(apiKey || '').trim();
   const cleanText = String(text || '').trim();

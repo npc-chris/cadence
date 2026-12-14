@@ -173,10 +173,21 @@ export function AppProvider({ children }) {
           : [];
         const hydratedPresets = [...builtins, ...customPresets];
 
+        const rawStoredSettings =
+          stored.settings && typeof stored.settings === 'object' ? stored.settings : {};
         const hydratedSettings = {
           ...DEFAULT_SETTINGS,
-          ...(stored.settings && typeof stored.settings === 'object' ? stored.settings : {}),
+          ...rawStoredSettings,
         };
+        if (hydratedSettings.sttModel === 'gemini-2.5-flash') {
+          hydratedSettings.sttModel = 'gemini-3.8-flash';
+        }
+        if (
+          hydratedSettings.ttsModel === 'gemini-2.5-flash-preview-tts' ||
+          hydratedSettings.ttsModel === 'gemini-2.5-flash'
+        ) {
+          hydratedSettings.ttsModel = 'gemini-3.8-flash-tts';
+        }
         const hydratedAiRuns = Array.isArray(stored.aiRuns)
           ? stored.aiRuns.slice(0, MAX_AI_RUNS)
           : [];
@@ -809,7 +820,7 @@ export function AppProvider({ children }) {
         apiKey: curSettings.apiKey,
         audioBase64,
         mimeType,
-        sttModel: curSettings.sttModel || 'gemini-2.5-flash',
+        sttModel: curSettings.sttModel || 'gemini-3.8-flash',
       });
 
       const result = await runVoiceTextCommand(stt.transcript);

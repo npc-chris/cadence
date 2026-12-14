@@ -396,7 +396,7 @@ export default function SettingsSheet({
                       Speak Replies Aloud
                     </Text>
                     <Text style={[styles.toggleSub, { color: theme.inkSecondary }]}>
-                      Uses Gemini 2.5 Flash neural speech (offline device fallback)
+                      Uses Gemini 3.8 Flash neural speech (offline device fallback)
                     </Text>
                   </View>
                   <Switch
@@ -417,7 +417,7 @@ export default function SettingsSheet({
                   ]}
                 >
                   <Text style={[styles.voicePickerLabel, { color: theme.inkSecondary }]}>
-                    Neural Speech Voice (Gemini 2.5 Flash TTS)
+                    Neural Speech Voice (Gemini 3.8 Flash TTS)
                   </Text>
                   <View style={styles.voiceChipRow}>
                     {TTS_VOICES.map((v) => {

@@ -573,7 +573,7 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(typeof rows[0][0], 'boolean');
 });
 
-test('transcribeAudioWithAIStudio posts inlineData to gemini-2.5-flash and returns clean transcript', async () => {
+test('transcribeAudioWithAIStudio posts inlineData to gemini-3.8-flash and returns clean transcript', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
   let capturedHeaders = null;
@@ -605,12 +605,12 @@ test('transcribeAudioWithAIStudio posts inlineData to gemini-2.5-flash and retur
       apiKey: 'AIzaVoiceKey999',
       audioBase64: 'AAAAIGZ0eXBtcDQy',
       mimeType: 'audio/mp4',
-      sttModel: 'gemini-2.5-flash',
+      sttModel: 'gemini-3.8-flash',
     });
 
     assert.equal(
       capturedUrl,
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent'
     );
     assert.equal(capturedHeaders['x-goog-api-key'], 'AIzaVoiceKey999');
     assert.equal(capturedBody.contents[0].parts[1].inlineData.mimeType, 'audio/mp4');
@@ -809,7 +809,7 @@ test('pcmBase64ToWavBase64 wraps raw 24kHz PCM in a valid RIFF/WAVE header', () 
   assert.equal(wavBuf.subarray(44, 48).toString('hex'), '01020304');
 });
 
-test('synthesizeSpeechWithAIStudio calls gemini-2.5-flash-preview-tts and converts PCM to WAV', async () => {
+test('synthesizeSpeechWithAIStudio calls gemini-3.8-flash-tts and converts PCM to WAV', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
   let capturedBody = null;
@@ -851,7 +851,7 @@ test('synthesizeSpeechWithAIStudio calls gemini-2.5-flash-preview-tts and conver
 
     assert.equal(
       capturedUrl,
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent'
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent'
     );
     assert.deepEqual(capturedBody.generationConfig.responseModalities, ['AUDIO']);
     assert.equal(
@@ -962,7 +962,7 @@ test('parseOfflineTimetableText parses CSV Mon..Sun columns and time rows into p
   assert.equal(friAfternoon.isKitchenOverride, true);
 });
 
-test('importTimetableFromDocument sends PDF inlineData to gemini-2.5-flash and returns VoiceCommandResult', async () => {
+test('importTimetableFromDocument sends PDF inlineData to gemini-3.8-flash and returns VoiceCommandResult', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
   let capturedBody = null;
@@ -1023,7 +1023,7 @@ test('importTimetableFromDocument sends PDF inlineData to gemini-2.5-flash and r
 
     assert.equal(
       capturedUrl,
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent'
     );
     assert.equal(capturedBody.contents[0].parts[1].inlineData.mimeType, 'application/pdf');
     assert.equal(capturedBody.contents[0].parts[1].inlineData.data, 'JVBERi0xLjQK');

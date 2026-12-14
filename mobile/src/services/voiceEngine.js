@@ -372,7 +372,7 @@ function speakWithDeviceFallback(clean) {
 
 /**
  * Speak a short voice reply using Google AI Studio's free neural speech model
- * (`gemini-2.5-flash-preview-tts`) when an API key is configured, with seamless
+ * (`gemini-3.8-flash-tts`) when an API key is configured, with seamless
  * fallback to on-device `expo-speech` when offline.
  */
 export async function speakReply(text, options = {}) {
@@ -383,7 +383,7 @@ export async function speakReply(text, options = {}) {
 
   const apiKey = String(options?.apiKey || '').trim();
   const voiceName = options?.voiceName || 'Kore';
-  const ttsModel = options?.ttsModel || 'gemini-2.5-flash-preview-tts';
+  const ttsModel = options?.ttsModel || 'gemini-3.8-flash-tts';
 
   if (apiKey) {
     try {
