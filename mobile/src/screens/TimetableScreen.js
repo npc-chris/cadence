@@ -203,7 +203,7 @@ export default function TimetableScreen({
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       {/* Header */}
       <View style={styles.header}>
-        <View>
+        <View style={{ flexShrink: 1, minWidth: 120 }}>
           <Text style={[styles.title, { color: theme.ink }]}>Timetable</Text>
           <Text style={[styles.subtitle, { color: theme.inkSecondary }, TABULAR_NUMS]}>
             {DAYS_FULL[selectedDay]} · {totalDayHours}h focused blocks
@@ -846,10 +846,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     paddingHorizontal: 18,
     paddingTop: 12,
     paddingBottom: 10,
-    gap: 10,
+    gap: 8,
   },
   title: {
     fontSize: 22,
@@ -863,7 +864,8 @@ const styles = StyleSheet.create({
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 6,
   },
   undoBtn: {
     minHeight: 38,
