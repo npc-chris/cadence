@@ -28,11 +28,14 @@ export default function SettingsSheet({
   visible,
   onClose,
   settings,
+  categories = [],
   onUpdateSettings,
+  onToggleFlexDay,
   onTestApiKey,
   onEnableNotifications,
   onSendTestNotification,
   onOpenSync,
+  onOpenGuide,
   onResetTimetable,
   onToast,
   theme,
@@ -575,14 +578,15 @@ export default function SettingsSheet({
                   ]}
                 >
                   <Text style={[styles.voicePickerLabel, { color: theme.inkSecondary }]}>
-                    Blocks to Notify
+                    Blocks to Notify (or control via Voice/AI)
                   </Text>
                   <View style={styles.voiceChipRow}>
                     {[
-                      { label: 'Focus & Kitchen Blocks', value: 'focus' },
-                      { label: 'All Blocks (except meals)', value: 'all' },
+                      { label: 'All Scheduled Blocks', value: 'all' },
+                      { label: 'Selected Categories', value: 'custom' },
                     ].map((opt) => {
-                      const active = (settings?.notifyScope || 'focus') === opt.value;
+                      const currentScope = settings?.notifyScope === 'custom' ? 'custom' : 'all';
+                      const active = currentScope === opt.value;
                       return (
                         <Pressable
                           key={opt.value}
@@ -605,6 +609,97 @@ export default function SettingsSheet({
                             ]}
                           >
                             {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {settings?.notifyScope === 'custom' ? (
+                    <View style={[styles.voiceChipRow, { marginTop: 6 }]}>
+                      {categories.filter((c) => c.slug !== 'personal').length === 0 ? (
+                        <Text style={[styles.toggleSub, { color: theme.inkMuted }]}>
+                          No custom categories yet — import a timetable or say “Notify me only for Study and Deep Work”.
+                        </Text>
+                      ) : (
+                        categories
+                          .filter((c) => c.slug !== 'personal')
+                          .map((cat) => {
+                            const selected = Array.isArray(settings?.notifyCategories)
+                              ? settings.notifyCategories.includes(cat.slug)
+                              : false;
+                            return (
+                              <Pressable
+                                key={cat.slug}
+                                onPress={() => {
+                                  hapticSelection();
+                                  const prev = Array.isArray(settings?.notifyCategories)
+                                    ? settings.notifyCategories
+                                    : [];
+                                  const next = selected
+                                    ? prev.filter((s) => s !== cat.slug)
+                                    : [...prev, cat.slug];
+                                  onUpdateSettings({ notifyCategories: next });
+                                }}
+                                style={[
+                                  styles.voiceChip,
+                                  {
+                                    backgroundColor: selected ? theme.accentSoft : theme.surface,
+                                    borderColor: selected ? theme.accent : theme.border,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.voiceChipText,
+                                    { color: selected ? theme.accent : theme.ink },
+                                  ]}
+                                >
+                                  {cat.shortName || cat.name}
+                                </Text>
+                              </Pressable>
+                            );
+                          })
+                      )}
+                    </View>
+                  ) : null}
+                </View>
+
+                <View
+                  style={[
+                    styles.voicePickerWrap,
+                    { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
+                  ]}
+                >
+                  <Text style={[styles.voicePickerLabel, { color: theme.inkSecondary }]}>
+                    Flex Days (Flexible Rebalancing)
+                  </Text>
+                  <View style={styles.voiceChipRow}>
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((dLabel, idx) => {
+                      const flexDays = Array.isArray(settings?.flexDays) ? settings.flexDays : [];
+                      const active = flexDays.includes(idx);
+                      return (
+                        <Pressable
+                          key={dLabel}
+                          onPress={() => {
+                            hapticSelection();
+                            if (onToggleFlexDay) onToggleFlexDay(idx);
+                          }}
+                          style={[
+                            styles.voiceChip,
+                            {
+                              backgroundColor: active ? theme.kitchenSoft : theme.surface,
+                              borderColor: active ? theme.kitchen : theme.border,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.voiceChipText,
+                              { color: active ? theme.kitchen : theme.ink },
+                            ]}
+                          >
+                            {dLabel}
                           </Text>
                         </Pressable>
                       );
@@ -682,6 +777,28 @@ export default function SettingsSheet({
                   <Ionicons name="qr-code-outline" size={16} color={theme.accent} />
                   <Text style={[styles.resetBtnText, { color: theme.ink }]}>
                     Sync Web &amp; Mobile (QR Code)
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {onOpenGuide ? (
+                <Pressable
+                  onPress={() => {
+                    hapticLight();
+                    onOpenGuide();
+                  }}
+                  style={({ pressed }) => [
+                    styles.resetBtn,
+                    {
+                      backgroundColor: theme.surfaceAlt,
+                      borderColor: theme.border,
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                    },
+                  ]}
+                >
+                  <Ionicons name="help-circle-outline" size={16} color={theme.ink} />
+                  <Text style={[styles.resetBtnText, { color: theme.ink }]}>
+                    Onboarding &amp; Timetable Format Guide
                   </Text>
                 </Pressable>
               ) : null}

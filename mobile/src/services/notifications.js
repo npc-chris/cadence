@@ -180,14 +180,22 @@ export async function syncWeeklyScheduleNotifications(blocks, settings) {
   }
 
   const leadMin = Number(settings.notifyLeadMinutes ?? 5);
-  const scope = settings.notifyScope || 'focus';
+  const scope = settings.notifyScope || 'all';
+  const customCats = new Set(
+    Array.isArray(settings.notifyCategories) ? settings.notifyCategories : []
+  );
   const weeklyTriggerType =
     Notifications.SchedulableTriggerInputTypes?.WEEKLY || 'weekly';
 
   let scheduled = 0;
 
   for (const block of blocks || []) {
-    if (scope === 'focus') {
+    const isOpen = String(block.label || '').trim().toLowerCase() === 'open';
+    if (isOpen) continue;
+
+    if (scope === 'custom') {
+      if (!customCats.has(block.categorySlug)) continue;
+    } else if (scope === 'focus') {
       if (!FOCUS_NOTIFY_CATEGORIES.has(block.categorySlug)) continue;
     } else if (SKIP_ALL_CATEGORIES.has(block.categorySlug)) {
       continue;

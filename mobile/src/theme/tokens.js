@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Easing } from 'react-native-reanimated';
+import { createCategoryRecord, DEFAULT_CATEGORIES } from '../data/seed';
 
 export const PALETTES = {
   light: {
@@ -193,25 +194,44 @@ export const CATEGORY_MAP = CATEGORIES.reduce((acc, cat) => {
   return acc;
 }, {});
 
-export function getCategory(slug) {
-  return CATEGORY_MAP[slug] || CATEGORY_MAP.buffer;
+export function getCategory(slug, customCategories) {
+  if (Array.isArray(customCategories) && customCategories.length > 0) {
+    const dynamic = customCategories.find((c) => c.slug === slug);
+    if (dynamic) {
+      const base = CATEGORY_MAP[slug];
+      return {
+        shortName: dynamic.shortName || dynamic.name,
+        icon: base?.icon || 'pricetag-outline',
+        tintLight: base?.tintLight || `${dynamic.color}16`,
+        tintDark: base?.tintDark || `${dynamic.color}2B`,
+        ...dynamic,
+      };
+    }
+  }
+  if (CATEGORY_MAP[slug]) {
+    if (slug === 'personal') {
+      return { ...CATEGORY_MAP.personal, name: 'Open', shortName: 'Open' };
+    }
+    return CATEGORY_MAP[slug];
+  }
+  if (!slug || slug === 'personal') {
+    return { ...CATEGORY_MAP.personal, name: 'Open', shortName: 'Open' };
+  }
+  const generated = createCategoryRecord(slug, customCategories || DEFAULT_CATEGORIES);
+  return {
+    ...generated,
+    icon: 'pricetag-outline',
+    tintLight: `${generated.color}16`,
+    tintDark: `${generated.color}2B`,
+  };
 }
 
-export function getCategoryTint(slug, isDark) {
-  const cat = getCategory(slug);
+export function getCategoryTint(slug, isDark, customCategories) {
+  const cat = getCategory(slug, customCategories);
   return isDark ? cat.tintDark : cat.tintLight;
 }
 
-export const TASK_FILTER_CATEGORIES = [
-  'study',
-  'dfn-dev',
-  'dfn-founder',
-  'fyp',
-  'career',
-  'competitions',
-  'asc',
-  'reading',
-];
+export const TASK_FILTER_CATEGORIES = [];
 
 export const PRIORITIES = [
   { key: 'urgent', label: 'Urgent', color: '#DC2626' },

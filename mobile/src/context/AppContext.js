@@ -15,14 +15,16 @@ import React, {
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import {
+  DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS,
   computeAnalytics,
   createBuiltinPresets,
+  createCategoryRecord,
   createDefaultBlocks,
   createStarterTasks,
-  getCategoryBySlug,
   getCurrentBlockInfo,
   getTodayDateKey,
+  slugifyCategory,
 } from '../data/seed';
 import {
   processVoiceCommand,
@@ -115,6 +117,7 @@ export function AppProvider({ children }) {
   const [ready, setReady] = useState(false);
   const [blocks, setBlocks] = useState(() => createDefaultBlocks());
   const [tasks, setTasks] = useState(() => createStarterTasks());
+  const [categories, setCategories] = useState(() => [...DEFAULT_CATEGORIES]);
   const [sessions, setSessions] = useState([]);
   const [checkins, setCheckins] = useState([]);
   const [presets, setPresets] = useState(() => createBuiltinPresets());
@@ -132,6 +135,7 @@ export function AppProvider({ children }) {
   const stateRef = useRef({
     blocks,
     tasks,
+    categories,
     sessions,
     checkins,
     settings,
@@ -141,6 +145,7 @@ export function AppProvider({ children }) {
   stateRef.current = {
     blocks,
     tasks,
+    categories,
     sessions,
     checkins,
     settings,
@@ -188,6 +193,15 @@ export function AppProvider({ children }) {
         ) {
           hydratedSettings.ttsModel = 'gemini-3.8-flash-tts';
         }
+        if (hydratedSettings.flexDays === undefined && Array.isArray(hydratedSettings.kitchenDays)) {
+          hydratedSettings.flexDays = hydratedSettings.kitchenDays;
+        }
+        if (!Array.isArray(hydratedSettings.flexDays)) {
+          hydratedSettings.flexDays = [];
+        }
+        if (!Array.isArray(hydratedSettings.notifyCategories)) {
+          hydratedSettings.notifyCategories = [];
+        }
         const hydratedAiRuns = Array.isArray(stored.aiRuns)
           ? stored.aiRuns.slice(0, MAX_AI_RUNS)
           : [];
@@ -195,8 +209,29 @@ export function AppProvider({ children }) {
           ? stored.undoStack.slice(-MAX_UNDO_DEPTH)
           : [];
 
+        let hydratedCategories = Array.isArray(stored.categories) && stored.categories.length > 0
+          ? stored.categories
+          : [...DEFAULT_CATEGORIES];
+        for (const blk of hydratedBlocks) {
+          if (blk?.categorySlug && blk.categorySlug !== 'personal') {
+            const rec = createCategoryRecord(blk.label || blk.categorySlug, hydratedCategories);
+            if (!hydratedCategories.some((c) => c.slug === rec.slug)) {
+              hydratedCategories = [...hydratedCategories, rec];
+            }
+          }
+        }
+        for (const t of hydratedTasks) {
+          if (t?.categorySlug && t.categorySlug !== 'personal') {
+            const rec = createCategoryRecord(t.categorySlug, hydratedCategories);
+            if (!hydratedCategories.some((c) => c.slug === rec.slug)) {
+              hydratedCategories = [...hydratedCategories, rec];
+            }
+          }
+        }
+
         setBlocks(hydratedBlocks);
         setTasks(hydratedTasks);
+        setCategories(hydratedCategories);
         setSessions(hydratedSessions);
         setCheckins(hydratedCheckins);
         setPresets(hydratedPresets);
@@ -228,6 +263,7 @@ export function AppProvider({ children }) {
     settings.notificationsEnabled,
     settings.notifyLeadMinutes,
     settings.notifyScope,
+    settings.notifyCategories,
     settings.notifyMorningBrief,
     settings.notifyEveningReview,
   ]);
@@ -271,8 +307,49 @@ export function AppProvider({ children }) {
   );
 
   const analytics = useMemo(
-    () => computeAnalytics(blocks, sessions, tasks, clockNow),
-    [blocks, sessions, tasks, clockNow]
+    () => computeAnalytics(blocks, sessions, tasks, clockNow, categories),
+    [blocks, sessions, tasks, clockNow, categories]
+  );
+
+  // ---------------------------------------------------------------------------
+  // Dynamic Category Auto-Creation
+  // ---------------------------------------------------------------------------
+  const ensureCategoriesFromItems = useCallback((items = []) => {
+    if (!Array.isArray(items) || items.length === 0) return;
+    setCategories((prev) => {
+      let next = prev;
+      let changed = false;
+      for (const item of items) {
+        if (!item) continue;
+        const nameOrSlug =
+          typeof item === 'string'
+            ? item
+            : item.newCategoryName || item.categoryName || item.newCategorySlug || item.categorySlug || item.newLabel;
+        if (!nameOrSlug) continue;
+        const slug = slugifyCategory(item.newCategorySlug || item.categorySlug || nameOrSlug);
+        if (slug === 'personal' || String(nameOrSlug).trim().toLowerCase() === 'open') continue;
+        if (!next.some((c) => c.slug === slug)) {
+          const rec = createCategoryRecord(nameOrSlug, next, item.color || null);
+          if (rec && rec.slug !== 'personal' && !next.some((c) => c.slug === rec.slug)) {
+            next = [...next, rec];
+            changed = true;
+          }
+        }
+      }
+      if (changed) saveStateSlice('categories', next);
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const ensureCategory = useCallback(
+    (nameOrSlug, preferredColor = null) => {
+      const rec = createCategoryRecord(nameOrSlug, stateRef.current.categories, preferredColor);
+      if (rec && rec.slug !== 'personal') {
+        ensureCategoriesFromItems([{ ...rec, newCategorySlug: rec.slug, newCategoryName: rec.name, color: rec.color }]);
+      }
+      return rec;
+    },
+    [ensureCategoriesFromItems]
   );
 
   // ---------------------------------------------------------------------------
@@ -346,6 +423,7 @@ export function AppProvider({ children }) {
   const applyBlockChanges = useCallback(
     (changes = [], reason = '') => {
       if (!Array.isArray(changes) || changes.length === 0) return 0;
+      ensureCategoriesFromItems(changes);
       const byCoord = new Map(
         changes.map((c) => [`${c.dayOfWeek}-${c.slotIndex}`, c])
       );
@@ -373,7 +451,7 @@ export function AppProvider({ children }) {
       }
       return appliedCount;
     },
-    [commitBlocksWithUndo]
+    [commitBlocksWithUndo, ensureCategoriesFromItems]
   );
 
   const undoBlockChanges = useCallback(() => {
@@ -470,26 +548,34 @@ export function AppProvider({ children }) {
     };
   };
 
-  const addTask = useCallback((taskInput) => {
-    const created = normalizeTaskInput(taskInput || {});
-    setTasks((prev) => {
-      const next = [created, ...prev];
-      saveStateSlice('tasks', next);
-      return next;
-    });
-    return created;
-  }, []);
+  const addTask = useCallback(
+    (taskInput) => {
+      ensureCategoriesFromItems([taskInput]);
+      const created = normalizeTaskInput(taskInput || {});
+      setTasks((prev) => {
+        const next = [created, ...prev];
+        saveStateSlice('tasks', next);
+        return next;
+      });
+      return created;
+    },
+    [ensureCategoriesFromItems]
+  );
 
-  const addMultipleTasks = useCallback((taskList = []) => {
-    if (!Array.isArray(taskList) || taskList.length === 0) return [];
-    const created = taskList.map((item) => normalizeTaskInput(item));
-    setTasks((prev) => {
-      const next = [...created, ...prev];
-      saveStateSlice('tasks', next);
-      return next;
-    });
-    return created;
-  }, []);
+  const addMultipleTasks = useCallback(
+    (taskList = []) => {
+      if (!Array.isArray(taskList) || taskList.length === 0) return [];
+      ensureCategoriesFromItems(taskList);
+      const created = taskList.map((item) => normalizeTaskInput(item));
+      setTasks((prev) => {
+        const next = [...created, ...prev];
+        saveStateSlice('tasks', next);
+        return next;
+      });
+      return created;
+    },
+    [ensureCategoriesFromItems]
+  );
 
   const updateTask = useCallback((id, patch) => {
     setTasks((prev) => {
@@ -884,10 +970,31 @@ export function AppProvider({ children }) {
       switch (result.intent) {
         case 'rebalance_kitchen': {
           const count = applyBlockChanges(result.proposedChanges || [], result.summary);
+          if (Array.isArray(result.proposedFlexDays)) {
+            setFlexDays(result.proposedFlexDays);
+          }
           confirmation =
             count > 0
               ? `Updated ${count} timetable block${count === 1 ? '' : 's'}. You can undo anytime.`
               : 'No timetable changes were applied.';
+          break;
+        }
+        case 'set_flex_days': {
+          const days = Array.isArray(result.proposedFlexDays) ? result.proposedFlexDays : [];
+          setFlexDays(days);
+          confirmation =
+            days.length > 0
+              ? `Updated Flex Days (${days.map((d) => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d]).join(', ')}).`
+              : 'Cleared all Flex Days.';
+          break;
+        }
+        case 'update_notifications': {
+          const patch = result.notificationPatch || {};
+          if (Array.isArray(patch.notifyCategories) && patch.notifyCategories.length > 0) {
+            ensureCategoriesFromItems(patch.notifyCategories);
+          }
+          updateSettings(patch);
+          confirmation = result.summary || 'Updated notification settings.';
           break;
         }
         case 'add_tasks': {
@@ -959,14 +1066,55 @@ export function AppProvider({ children }) {
     [applyBlockChanges, addMultipleTasks, startTimer, logFocusSession, swapBlocks]
   );
 
+  const setFlexDays = useCallback(
+    (dayIndices = []) => {
+      const unique = Array.from(
+        new Set(
+          (Array.isArray(dayIndices) ? dayIndices : [])
+            .map((d) => Number(d))
+            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      ).sort((a, b) => a - b);
+      const flexSet = new Set(unique);
+      setSettings((prev) => {
+        const next = { ...prev, flexDays: unique, kitchenDays: unique };
+        saveStateSlice('settings', next);
+        return next;
+      });
+      setBlocks((prev) => {
+        const next = prev.map((b) => ({ ...b, isFlexible: flexSet.has(b.dayOfWeek) }));
+        saveStateSlice('blocks', next);
+        return next;
+      });
+      return unique;
+    },
+    []
+  );
+
+  const toggleFlexDay = useCallback(
+    (dayIndex) => {
+      const current = Array.isArray(stateRef.current.settings?.flexDays)
+        ? stateRef.current.settings.flexDays
+        : [];
+      const exists = current.includes(dayIndex);
+      const next = exists
+        ? current.filter((d) => d !== dayIndex)
+        : [...current, dayIndex];
+      return setFlexDays(next);
+    },
+    [setFlexDays]
+  );
+
   const applySyncedWorkspace = useCallback(
     (decoded) => {
       if (!decoded || !decoded.ok) return { blockCount: 0, taskCount: 0 };
       if (Array.isArray(decoded.blocks) && decoded.blocks.length === 84) {
+        ensureCategoriesFromItems(decoded.blocks);
         commitBlocksWithUndo(decoded.blocks, null);
       }
       let addedTasks = 0;
       if (Array.isArray(decoded.tasks) && decoded.tasks.length > 0) {
+        ensureCategoriesFromItems(decoded.tasks);
         setTasks((prev) => {
           const existingTitles = new Set(
             prev.map((t) => String(t.title || '').trim().toLowerCase())
@@ -988,7 +1136,7 @@ export function AppProvider({ children }) {
         taskCount: addedTasks,
       };
     },
-    [commitBlocksWithUndo, updateSettings]
+    [commitBlocksWithUndo, ensureCategoriesFromItems, updateSettings]
   );
 
   const value = useMemo(
@@ -1021,6 +1169,11 @@ export function AppProvider({ children }) {
       savePreset,
       deletePreset,
       resetDefaultTimetable,
+
+      // Category & Flex Day actions
+      ensureCategory,
+      setFlexDays,
+      toggleFlexDay,
 
       // Task actions
       addTask,
@@ -1068,6 +1221,7 @@ export function AppProvider({ children }) {
       ready,
       blocks,
       tasks,
+      categories,
       sessions,
       checkins,
       presets,
@@ -1079,6 +1233,9 @@ export function AppProvider({ children }) {
       timer,
       currentBlockInfo,
       analytics,
+      ensureCategory,
+      setFlexDays,
+      toggleFlexDay,
       updateBlock,
       swapBlocks,
       applyBlockChanges,

@@ -8,9 +8,9 @@ export const DAYS = [
   { index: 1, short: 'Tue', full: 'Tuesday', isFlexible: false },
   { index: 2, short: 'Wed', full: 'Wednesday', isFlexible: false },
   { index: 3, short: 'Thu', full: 'Thursday', isFlexible: false },
-  { index: 4, short: 'Fri', full: 'Friday', isFlexible: true },
-  { index: 5, short: 'Sat', full: 'Saturday', isFlexible: true },
-  { index: 6, short: 'Sun', full: 'Sunday', isFlexible: true },
+  { index: 4, short: 'Fri', full: 'Friday', isFlexible: false },
+  { index: 5, short: 'Sat', full: 'Saturday', isFlexible: false },
+  { index: 6, short: 'Sun', full: 'Sunday', isFlexible: false },
 ];
 
 export const SLOTS = [
@@ -30,23 +30,81 @@ export const SLOTS = [
 
 export const SLOT_BY_INDEX = Object.fromEntries(SLOTS.map((s) => [s.slotIndex, s]));
 
-export const CATEGORIES = [
-  { slug: 'study', name: 'Study', color: '#3B82F6', sortOrder: 0 },
-  { slug: 'dfn-dev', name: 'DFN - Dev Mode', color: '#D97706', sortOrder: 1 },
-  { slug: 'dfn-founder', name: 'DFN - Founder Mode', color: '#7C3AED', sortOrder: 2 },
-  { slug: 'fyp', name: 'FYP', color: '#0D9488', sortOrder: 3 },
-  { slug: 'career', name: 'Career', color: '#2563EB', sortOrder: 4 },
-  { slug: 'competitions', name: 'Competitions', color: '#16A34A', sortOrder: 5 },
-  { slug: 'asc', name: 'ASC', color: '#E11D48', sortOrder: 6 },
-  { slug: 'reading', name: 'Reading', color: '#DB2777', sortOrder: 7 },
-  { slug: 'buffer', name: 'Buffer', color: '#64748B', sortOrder: 8 },
-  { slug: 'kitchen', name: 'Kitchen Duty', color: '#EA580C', sortOrder: 9 },
-  { slug: 'meals', name: 'Meals', color: '#78716C', sortOrder: 10 },
-  { slug: 'personal', name: 'Personal & Rest', color: '#6B7280', sortOrder: 11 },
+export const CATEGORY_COLOR_PALETTE = [
+  '#0D9488', // Teal
+  '#3B82F6', // Cobalt
+  '#D97706', // Amber
+  '#7C3AED', // Violet
+  '#16A34A', // Emerald
+  '#E11D48', // Rose
+  '#2563EB', // Royal Blue
+  '#DB2777', // Magenta
+  '#EA580C', // Terracotta
+  '#0891B2', // Cyan
+  '#4F46E5', // Indigo
+  '#65A30D', // Olive
 ];
 
-export const CATEGORY_BY_SLUG = Object.fromEntries(CATEGORIES.map((c) => [c.slug, c]));
-export const VALID_CATEGORY_SLUGS = new Set(CATEGORIES.map((c) => c.slug));
+export const DEFAULT_CATEGORIES = [
+  { slug: 'personal', name: 'Open', shortName: 'Open', color: '#6B7280', sortOrder: 0, isDefault: true },
+];
+
+export const CATEGORIES = DEFAULT_CATEGORIES;
+export const CATEGORY_BY_SLUG = Object.fromEntries(DEFAULT_CATEGORIES.map((c) => [c.slug, c]));
+export const VALID_CATEGORY_SLUGS = new Set(DEFAULT_CATEGORIES.map((c) => c.slug));
+
+export function slugifyCategory(input) {
+  const cleaned = String(input || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'personal';
+}
+
+export function formatCategoryDisplayName(slugOrName) {
+  const raw = String(slugOrName || '').trim();
+  if (!raw) return 'Open';
+  if (raw === 'personal' || raw.toLowerCase() === 'open') return 'Open';
+  if (raw.includes('-') && raw === raw.toLowerCase()) {
+    return raw
+      .split('-')
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  }
+  return raw;
+}
+
+export function createCategoryRecord(nameOrSlug, existingCategories = [], preferredColor = null) {
+  const raw = String(nameOrSlug || '').trim();
+  if (!raw || raw.toLowerCase() === 'open' || raw.toLowerCase() === 'personal') {
+    return DEFAULT_CATEGORIES[0];
+  }
+  const slug = slugifyCategory(raw);
+  const existing = (existingCategories || []).find(
+    (c) => c.slug === slug || c.name.toLowerCase() === raw.toLowerCase()
+  );
+  if (existing) return existing;
+
+  const usedColors = new Set((existingCategories || []).map((c) => c.color));
+  const nextColor =
+    preferredColor ||
+    CATEGORY_COLOR_PALETTE.find((hex) => !usedColors.has(hex)) ||
+    CATEGORY_COLOR_PALETTE[(existingCategories || []).length % CATEGORY_COLOR_PALETTE.length];
+
+  const displayName = formatCategoryDisplayName(raw);
+  const shortName =
+    displayName.length > 12 ? `${displayName.slice(0, 11)}…` : displayName;
+
+  return {
+    slug,
+    name: displayName,
+    shortName,
+    color: nextColor,
+    sortOrder: (existingCategories || []).length,
+  };
+}
 
 export const GEMMA_MODELS = [
   {
@@ -97,13 +155,16 @@ export const DEFAULT_SETTINGS = {
   speakReplies: false,
   notificationsEnabled: true,
   notifyLeadMinutes: 5,
-  notifyScope: 'focus',
+  notifyScope: 'all',
+  notifyCategories: [],
   notifyMorningBrief: true,
   notifyEveningReview: true,
   theme: 'light',
   pomodoroWorkMin: 50,
   pomodoroBreakMin: 10,
-  kitchenDays: [4, 5, 6],
+  flexDays: [],
+  kitchenDays: [],
+  hasCompletedOnboarding: false,
 };
 
 // Generic 12-row x 7-day Balanced Focus Template grid (slotIndex 0..11 x dayOfWeek 0..6).
@@ -233,10 +294,11 @@ const BALANCED_TEMPLATE_GRID = [
 /**
  * Build 84 clean open timetable blocks (Mon=0..Sun=6, slotIndex=0..11).
  */
-export function createDefaultBlocks() {
+export function createDefaultBlocks(flexDays = []) {
+  const flexSet = new Set(Array.isArray(flexDays) ? flexDays : []);
   const blocks = [];
   for (let dayOfWeek = 0; dayOfWeek < 7; dayOfWeek += 1) {
-    const isFlexible = dayOfWeek >= 4;
+    const isFlexible = flexSet.has(dayOfWeek);
     for (let slotIndex = 0; slotIndex < 12; slotIndex += 1) {
       const slot = SLOT_BY_INDEX[slotIndex];
       blocks.push({
@@ -326,8 +388,11 @@ export function getTodayDateKey(now = new Date()) {
 /**
  * Resolve category metadata by slug, falling back to `personal`.
  */
-export function getCategoryBySlug(slug) {
-  return CATEGORY_BY_SLUG[slug] || CATEGORY_BY_SLUG.personal;
+export function getCategoryBySlug(slug, categories = DEFAULT_CATEGORIES) {
+  const found = (categories || DEFAULT_CATEGORIES).find((c) => c.slug === slug);
+  if (found) return found;
+  if (!slug || slug === 'personal') return DEFAULT_CATEGORIES[0];
+  return createCategoryRecord(slug, categories);
 }
 
 /**
@@ -431,7 +496,13 @@ function extractDateKeyFromIso(isoStr) {
  * Compute weekly planned vs. actual focus analytics, adherence, streak,
  * per-category breakdown, and 14-day daily focus strip.
  */
-export function computeAnalytics(blocks = [], sessions = [], tasks = [], now = new Date()) {
+export function computeAnalytics(
+  blocks = [],
+  sessions = [],
+  tasks = [],
+  now = new Date(),
+  categories = DEFAULT_CATEGORIES
+) {
   const todayKey = getTodayDateKey(now);
 
   // Build 7-day and 14-day date key windows
@@ -527,8 +598,15 @@ export function computeAnalytics(blocks = [], sessions = [], tasks = [], now = n
     if (currentStreakDays > 365) break;
   }
 
-  // Per-category comparative breakdown
-  const byCategory = CATEGORIES.map((cat) => {
+  // Per-category comparative breakdown (using dynamic categories + any slugs in data)
+  const catList = [...(categories && categories.length ? categories : DEFAULT_CATEGORIES)];
+  for (const slug of new Set([...plannedByCat.keys(), ...actualByCat7d.keys()])) {
+    if (!catList.some((c) => c.slug === slug)) {
+      catList.push(createCategoryRecord(slug, catList));
+    }
+  }
+
+  const byCategory = catList.map((cat) => {
     const pMin = plannedByCat.get(cat.slug) || 0;
     const aMin = actualByCat7d.get(cat.slug) || 0;
     const pHours = Math.round((pMin / 60) * 10) / 10;

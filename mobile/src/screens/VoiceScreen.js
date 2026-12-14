@@ -44,19 +44,19 @@ const EXAMPLE_CHIPS = [
     isImport: true,
   },
   {
-    id: 'kitchen',
-    icon: 'restaurant-outline',
-    text: "I'm in the kitchen Fri 2 to 5, shift my study blocks",
+    id: 'flex',
+    icon: 'options-outline',
+    text: 'Make Friday and Saturday flex days',
+  },
+  {
+    id: 'notify',
+    icon: 'notifications-outline',
+    text: 'Notify me only for Study and Deep Work',
   },
   {
     id: 'task',
     icon: 'checkbox-outline',
     text: 'Add task finish project report, high priority',
-  },
-  {
-    id: 'timer',
-    icon: 'timer-outline',
-    text: 'Start a 50-minute focus timer for Study',
   },
   {
     id: 'next',
@@ -142,6 +142,7 @@ function getNowPillInfo(currentBlockInfo) {
 export default function VoiceScreen({
   theme,
   onOpenSettings,
+  onOpenGuide,
   onToast,
   prefillPrompt,
   onConsumePrefill,
@@ -660,6 +661,27 @@ export default function VoiceScreen({
         </View>
 
         <View style={styles.topActions}>
+          {onOpenGuide ? (
+            <Pressable
+              onPress={() => {
+                hapticSelection();
+                onOpenGuide();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Open onboarding and timetable format guide"
+              style={({ pressed }) => [
+                styles.iconCircle,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="help-outline" size={18} color={theme.inkSecondary} />
+            </Pressable>
+          ) : null}
+
           <Pressable
             onPress={() => {
               hapticSelection();

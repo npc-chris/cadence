@@ -12,8 +12,8 @@ import {
   StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useApp } from '../context/AppContext';
 import {
-  CATEGORIES,
   DAYS_FULL,
   RADIUS,
   TABULAR_NUMS,
@@ -34,8 +34,10 @@ export default function BlockEditorSheet({
   onStartFocus,
   theme,
 }) {
+  const { categories, ensureCategory } = useApp();
   const [label, setLabel] = useState('');
-  const [categorySlug, setCategorySlug] = useState('study');
+  const [categorySlug, setCategorySlug] = useState('personal');
+  const [newCatName, setNewCatName] = useState('');
   const [notes, setNotes] = useState('');
   const [isFlexible, setIsFlexible] = useState(false);
   const [isKitchenOverride, setIsKitchenOverride] = useState(false);
@@ -43,7 +45,8 @@ export default function BlockEditorSheet({
   useEffect(() => {
     if (visible && block) {
       setLabel(block.label || '');
-      setCategorySlug(block.categorySlug || 'study');
+      setCategorySlug(block.categorySlug || 'personal');
+      setNewCatName('');
       setNotes(block.notes || '');
       setIsFlexible(Boolean(block.isFlexible));
       setIsKitchenOverride(Boolean(block.isKitchenOverride));
@@ -158,7 +161,7 @@ export default function BlockEditorSheet({
             <View style={styles.field}>
               <Text style={[styles.fieldLabel, { color: theme.ink }]}>Category</Text>
               <View style={styles.catGrid}>
-                {CATEGORIES.map((cat) => {
+                {(categories || []).map((cat) => {
                   const active = cat.slug === categorySlug;
                   return (
                     <Pressable
@@ -168,7 +171,7 @@ export default function BlockEditorSheet({
                         styles.catChip,
                         {
                           backgroundColor: active
-                            ? getCategoryTint(cat.slug, isDark)
+                            ? getCategoryTint(cat.slug, isDark, categories)
                             : theme.bg,
                           borderColor: active ? cat.color : theme.border,
                           transform: [{ scale: pressed ? 0.97 : 1 }],
@@ -183,11 +186,52 @@ export default function BlockEditorSheet({
                         ]}
                         numberOfLines={1}
                       >
-                        {cat.shortName}
+                        {cat.shortName || cat.name}
                       </Text>
                     </Pressable>
                   );
                 })}
+              </View>
+
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                <TextInput
+                  value={newCatName}
+                  onChangeText={setNewCatName}
+                  placeholder="New category (e.g. Study, Gym)…"
+                  placeholderTextColor={theme.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      backgroundColor: theme.bg,
+                      borderColor: theme.border,
+                      color: theme.ink,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() => {
+                    const clean = newCatName.trim();
+                    if (!clean) return;
+                    hapticSelection();
+                    const created = ensureCategory(clean);
+                    setCategorySlug(created.slug);
+                    if (!label.trim() || label.trim().toLowerCase() === 'open') {
+                      setLabel(created.name);
+                    }
+                    setNewCatName('');
+                  }}
+                  style={[
+                    styles.catChip,
+                    {
+                      backgroundColor: theme.primary,
+                      borderColor: theme.primary,
+                      paddingHorizontal: 14,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.catChipText, { color: theme.primaryInk }]}>+ Add</Text>
+                </Pressable>
               </View>
             </View>
 

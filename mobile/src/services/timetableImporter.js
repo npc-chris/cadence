@@ -9,11 +9,10 @@
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import {
-  CATEGORIES,
-  CATEGORY_BY_SLUG,
   DAYS,
   SLOTS,
-  VALID_CATEGORY_SLUGS,
+  formatCategoryDisplayName,
+  slugifyCategory,
 } from '../data/seed.js';
 import { AI_STUDIO_BASE_URL, extractJsonObject } from './gemmaStudio.js';
 
@@ -53,14 +52,10 @@ const CATEGORY_HINTS = [
 
 function inferCategorySlug(label) {
   const lower = String(label || '').trim().toLowerCase();
-  if (!lower) return 'personal';
-  if (VALID_CATEGORY_SLUGS.has(lower)) return lower;
-  for (const [slug, keywords] of CATEGORY_HINTS) {
-    if (keywords.some((kw) => lower.includes(kw))) {
-      return slug;
-    }
+  if (!lower || ['open', 'free', 'none', 'empty', '-'].includes(lower)) {
+    return 'personal';
   }
-  return 'personal';
+  return slugifyCategory(label);
 }
 
 function decodeXmlEntities(str) {
@@ -317,7 +312,7 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
                 newLabel: rawLabel,
                 newCategorySlug: cat,
                 notes: 'Imported from document',
-                isKitchenOverride: cat === 'kitchen',
+                isKitchenOverride: cat.includes('kitchen'),
                 reason: `Mapped from ${DAYS[dayOfWeek].short} ${SLOTS[slotIndex].display}`,
               });
             }
@@ -347,7 +342,7 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
             newLabel: rawLabel,
             newCategorySlug: cat,
             notes: 'Imported from document',
-            isKitchenOverride: cat === 'kitchen',
+            isKitchenOverride: cat.includes('kitchen'),
             reason: `Parsed from ${DAYS[dayOfWeek].short} line`,
           });
         }
@@ -361,17 +356,17 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
 }
 
 function buildImportPrompt(extractedText = null) {
-  const categoryList = CATEGORIES.map((c) => c.slug).join(', ');
   const slotList = SLOTS.map((s) => `${s.slotIndex}: ${s.startTime}-${s.endTime}`).join(', ');
   const lines = [
     'You are Cadence, a timetable import assistant.',
     'Extract the weekly schedule from the provided document and respond with ONE raw JSON object only (no markdown fences).',
     '',
     'RULES:',
-    `- Valid newCategorySlug values: ${categoryList}.`,
+    '- Set newCategorySlug to a clean kebab-case slug matching the activity (e.g. "study", "deep-work", "gym", "calculus-ii"). Use "personal" only for Open/Free/Rest slots.',
     '- dayOfWeek is integer 0..6 (Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6).',
     `- slotIndex is integer 0..11 (${slotList}).`,
     '- Skip empty or "Open" slots; only include slots that have an activity.',
+    '- Optional: if the document marks certain days as flexible, include "proposedFlexDays": [int].',
     '',
     'JSON SCHEMA:',
     '{',
@@ -400,18 +395,22 @@ function normalizeLlmProposedChanges(rawChanges, blocks) {
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const rawCat = String(ch.newCategorySlug || '').trim().toLowerCase();
+    const rawCat = String(ch.newCategorySlug || '').trim();
     const newLabel = String(ch.newLabel || '').trim();
-    const cat = VALID_CATEGORY_SLUGS.has(rawCat) ? rawCat : inferCategorySlug(newLabel);
+    const cat =
+      rawCat && rawCat.toLowerCase() !== 'personal'
+        ? slugifyCategory(rawCat)
+        : inferCategorySlug(newLabel);
     const cur = byKey.get(key);
     valid.push({
       dayOfWeek: d,
       slotIndex: s,
       currentLabel: cur?.label || 'Open',
-      newLabel: newLabel || CATEGORY_BY_SLUG[cat].name,
+      newLabel: newLabel || formatCategoryDisplayName(cat),
       newCategorySlug: cat,
+      newCategoryName: newLabel || formatCategoryDisplayName(cat),
       notes: String(ch.notes || 'Imported from document').trim(),
-      isKitchenOverride: cat === 'kitchen',
+      isKitchenOverride: cat.includes('kitchen'),
       reason: String(ch.reason || `Imported ${DAYS[d].short} ${SLOTS[s].display}`).trim(),
     });
   }
@@ -497,6 +496,9 @@ export async function importTimetableFromDocument({
       ],
     });
     const proposedChanges = normalizeLlmProposedChanges(json.proposedChanges, blocks);
+    const proposedFlexDays = Array.isArray(json.proposedFlexDays)
+      ? json.proposedFlexDays.filter((d) => Number.isInteger(Number(d)) && Number(d) >= 0 && Number(d) <= 6).map(Number)
+      : undefined;
     const summary =
       json.summary ||
       `Extracted ${proposedChanges.length} timetable block${proposedChanges.length === 1 ? '' : 's'} from ${fileName}.`;
@@ -507,6 +509,7 @@ export async function importTimetableFromDocument({
       latencyMs: Date.now() - t0,
       transcript: `Imported ${fileName}`,
       proposedChanges,
+      ...(proposedFlexDays ? { proposedFlexDays } : {}),
       requiresConfirmation: true,
       summary,
       spokenReply: json.spokenReply || summary,

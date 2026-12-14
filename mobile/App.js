@@ -23,6 +23,7 @@ import TasksScreen from './src/screens/TasksScreen';
 import InsightsScreen from './src/screens/InsightsScreen';
 import SettingsSheet from './src/components/SettingsSheet';
 import QrSyncSheet from './src/components/QrSyncSheet';
+import OnboardingSheet from './src/components/OnboardingSheet';
 import {
   RADIUS,
   getTheme,
@@ -68,11 +69,13 @@ function CadenceShell() {
     ready,
     blocks,
     tasks,
+    categories,
     settings,
     activeTab,
     timer,
     setActiveTab,
     updateSettings,
+    toggleFlexDay,
     testApiKey,
     enableNotificationsAndSync,
     sendTestNotification,
@@ -83,6 +86,7 @@ function CadenceShell() {
   const insets = useSafeAreaInsets();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [initialSyncToken, setInitialSyncToken] = useState('');
   const [toastMessage, setToastMessage] = useState('');
   const [prefillPrompt, setPrefillPrompt] = useState('');
@@ -100,6 +104,12 @@ function CadenceShell() {
       setToastMessage('');
     }, 2600);
   }, []);
+
+  useEffect(() => {
+    if (ready && settings && settings.hasCompletedOnboarding === false) {
+      setGuideOpen(true);
+    }
+  }, [ready, settings?.hasCompletedOnboarding]);
 
   useEffect(() => {
     if (!ready || Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -190,6 +200,7 @@ function CadenceShell() {
             <VoiceScreen
               theme={theme}
               onOpenSettings={() => setSettingsOpen(true)}
+              onOpenGuide={() => setGuideOpen(true)}
               onToast={showToast}
               prefillPrompt={prefillPrompt}
               onConsumePrefill={consumePrefill}
@@ -206,6 +217,7 @@ function CadenceShell() {
                 setInitialSyncToken('');
                 setSyncOpen(true);
               }}
+              onOpenGuide={() => setGuideOpen(true)}
             />
           ) : activeTab === 'focus' ? (
             <FocusScreen theme={theme} onToast={showToast} />
@@ -312,7 +324,9 @@ function CadenceShell() {
           visible={settingsOpen}
           onClose={() => setSettingsOpen(false)}
           settings={settings}
+          categories={categories}
           onUpdateSettings={updateSettings}
+          onToggleFlexDay={toggleFlexDay}
           onTestApiKey={testApiKey}
           onEnableNotifications={enableNotificationsAndSync}
           onSendTestNotification={sendTestNotification}
@@ -321,7 +335,28 @@ function CadenceShell() {
             setInitialSyncToken('');
             setSyncOpen(true);
           }}
+          onOpenGuide={() => {
+            setSettingsOpen(false);
+            setGuideOpen(true);
+          }}
           onResetTimetable={resetDefaultTimetable}
+          onToast={showToast}
+          theme={theme}
+        />
+
+        {/* First-Run Onboarding & Preferred Format Guide */}
+        <OnboardingSheet
+          visible={guideOpen}
+          onClose={() => {
+            setGuideOpen(false);
+            if (!settings?.hasCompletedOnboarding) {
+              updateSettings({ hasCompletedOnboarding: true });
+            }
+          }}
+          onImportNow={() => {
+            setActiveTab('timetable');
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
           onToast={showToast}
           theme={theme}
         />

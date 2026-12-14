@@ -11,8 +11,8 @@ import {
   StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useApp } from '../context/AppContext';
 import {
-  CATEGORIES,
   DAYS_SHORT,
   PRIORITIES,
   RADIUS,
@@ -27,7 +27,6 @@ import {
 } from '../theme/tokens';
 
 const ESTIMATE_PRESETS = [15, 30, 45, 60, 90, 120];
-const TASK_CATS = CATEGORIES.filter((c) => !['meals', 'personal'].includes(c.slug));
 
 export default function TaskEditorSheet({
   visible,
@@ -38,10 +37,12 @@ export default function TaskEditorSheet({
   onDelete,
   theme,
 }) {
+  const { categories, ensureCategory } = useApp();
   const isEditing = Boolean(task && task.id);
 
   const [title, setTitle] = useState('');
-  const [categorySlug, setCategorySlug] = useState('study');
+  const [categorySlug, setCategorySlug] = useState('personal');
+  const [newCatName, setNewCatName] = useState('');
   const [priority, setPriority] = useState('medium');
   const [estimateMinutes, setEstimateMinutes] = useState(45);
   const [dueDate, setDueDate] = useState('');
@@ -197,7 +198,7 @@ export default function TaskEditorSheet({
             <View style={styles.field}>
               <Text style={[styles.fieldLabel, { color: theme.ink }]}>Category</Text>
               <View style={styles.chipWrap}>
-                {TASK_CATS.map((cat) => {
+                {(categories || []).map((cat) => {
                   const active = cat.slug === categorySlug;
                   return (
                     <Pressable
@@ -210,7 +211,7 @@ export default function TaskEditorSheet({
                         styles.chip,
                         {
                           backgroundColor: active
-                            ? getCategoryTint(cat.slug, isDark)
+                            ? getCategoryTint(cat.slug, isDark, categories)
                             : theme.bg,
                           borderColor: active ? cat.color : theme.border,
                           transform: [{ scale: pressed ? 0.97 : 1 }],
@@ -224,11 +225,49 @@ export default function TaskEditorSheet({
                           { color: active ? cat.color : theme.ink },
                         ]}
                       >
-                        {cat.shortName}
+                        {cat.shortName || cat.name}
                       </Text>
                     </Pressable>
                   );
                 })}
+              </View>
+
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                <TextInput
+                  value={newCatName}
+                  onChangeText={setNewCatName}
+                  placeholder="New category…"
+                  placeholderTextColor={theme.inkMuted}
+                  style={[
+                    styles.input,
+                    {
+                      flex: 1,
+                      backgroundColor: theme.bg,
+                      borderColor: theme.border,
+                      color: theme.ink,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() => {
+                    const clean = newCatName.trim();
+                    if (!clean) return;
+                    hapticSelection();
+                    const created = ensureCategory(clean);
+                    setCategorySlug(created.slug);
+                    setNewCatName('');
+                  }}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: theme.primary,
+                      borderColor: theme.primary,
+                      paddingHorizontal: 14,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.chipText, { color: theme.primaryInk }]}>+ Add</Text>
+                </Pressable>
               </View>
             </View>
 

@@ -26,6 +26,10 @@ function getIntentMeta(intent) {
       return { label: 'Schedule Rebalance', icon: 'calendar-outline', cta: 'Apply Changes' };
     case 'swap_blocks':
       return { label: 'Swap Blocks', icon: 'swap-horizontal-outline', cta: 'Apply Swap' };
+    case 'set_flex_days':
+      return { label: 'Flex Days', icon: 'options-outline', cta: 'Update Flex Days' };
+    case 'update_notifications':
+      return { label: 'Notifications', icon: 'notifications-outline', cta: 'Apply Alerts' };
     case 'add_tasks':
       return { label: 'New Tasks', icon: 'checkbox-outline', cta: 'Add Tasks' };
     case 'start_timer':
@@ -94,6 +98,10 @@ export default function ActionCard({
   const sessionAction = result.sessionAction || null;
   const swapAction = result.swapAction || null;
   const briefing = result.briefing || null;
+  const proposedFlexDays = Array.isArray(result.proposedFlexDays)
+    ? result.proposedFlexDays
+    : null;
+  const notificationPatch = result.notificationPatch || null;
 
   const hasAction =
     !applied &&
@@ -102,7 +110,9 @@ export default function ActionCard({
       tasks.length > 0 ||
       Boolean(timerAction) ||
       Boolean(sessionAction) ||
-      Boolean(swapAction));
+      Boolean(swapAction) ||
+      proposedFlexDays !== null ||
+      Boolean(notificationPatch));
 
   const ctaLabel =
     result.intent === 'add_tasks' && tasks.length > 1
@@ -346,6 +356,38 @@ export default function ActionCard({
                 </Text>
               ) : null}
             </View>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Flex Days Preview */}
+      {proposedFlexDays !== null && changes.length === 0 ? (
+        <View style={[styles.sectionBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+          <View style={styles.singleRow}>
+            <Ionicons name="options-outline" size={18} color={theme.kitchen} />
+            <Text style={[styles.singleRowText, { color: theme.ink }]}>
+              {proposedFlexDays.length > 0
+                ? `Flex Days: ${proposedFlexDays.map((d) => DAYS_SHORT[d]).filter(Boolean).join(', ')}`
+                : 'Flex Days: None (all days core)'}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Notification Patch Preview */}
+      {notificationPatch ? (
+        <View style={[styles.sectionBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+          <View style={styles.singleRow}>
+            <Ionicons name="notifications-outline" size={18} color={theme.accent} />
+            <Text style={[styles.singleRowText, { color: theme.ink, flex: 1 }]}>
+              {notificationPatch.notificationsEnabled === false
+                ? 'Disable schedule & timer notifications'
+                : notificationPatch.notifyScope === 'custom'
+                ? `Notify only: ${(notificationPatch.notifyCategories || []).join(', ') || 'selected categories'}`
+                : notificationPatch.notifyLeadMinutes !== undefined
+                ? `Remind ${notificationPatch.notifyLeadMinutes}m before block starts`
+                : 'Notify for all scheduled blocks'}
+            </Text>
           </View>
         </View>
       ) : null}

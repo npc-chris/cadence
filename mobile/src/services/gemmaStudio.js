@@ -8,14 +8,14 @@
 
 import {
   CATEGORIES,
-  CATEGORY_BY_SLUG,
   DAYS,
   SLOTS,
-  VALID_CATEGORY_SLUGS,
   computeAnalytics,
+  formatCategoryDisplayName,
   getCadenceDayOfWeek,
   getCurrentBlockInfo,
   getTodayDateKey,
+  slugifyCategory,
 } from '../data/seed.js';
 
 export const AI_STUDIO_BASE_URL =
@@ -27,6 +27,8 @@ const VALID_INTENTS = new Set([
   'start_timer',
   'log_session',
   'swap_blocks',
+  'set_flex_days',
+  'update_notifications',
   'daily_brief',
   'query',
 ]);
@@ -157,8 +159,9 @@ function clampSlot(val) {
 }
 
 function validCategory(val, fallback = '') {
-  const slug = String(val || '').trim().toLowerCase();
-  return VALID_CATEGORY_SLUGS.has(slug) ? slug : fallback;
+  const raw = String(val || '').trim();
+  if (!raw) return fallback;
+  return slugifyCategory(raw);
 }
 
 function validPriority(val, fallback = 'medium') {
@@ -375,10 +378,23 @@ function buildCompactTasks(tasks) {
     .join('\n');
 }
 
-function buildGemmaVoicePrompt({ transcript, blocks, tasks, sessions, now }) {
+function buildGemmaVoicePrompt({ transcript, blocks, tasks, sessions, settings = {}, now }) {
   const info = getCurrentBlockInfo(blocks, now);
   const analytics = computeAnalytics(blocks, sessions, tasks, now);
-  const categoryList = CATEGORIES.map((c) => c.slug).join(', ');
+  const knownSlugs = new Set(CATEGORIES.map((c) => c.slug));
+  for (const b of blocks || []) {
+    if (b?.categorySlug) knownSlugs.add(b.categorySlug);
+  }
+  for (const t of tasks || []) {
+    if (t?.categorySlug) knownSlugs.add(t.categorySlug);
+  }
+  const categoryList = Array.from(knownSlugs).join(', ');
+  const flexDays = Array.isArray(settings.flexDays) ? settings.flexDays : [];
+  const flexStr = flexDays.length ? flexDays.map((d) => DAYS[d]?.short).filter(Boolean).join(', ') : 'None';
+  const notifyStr =
+    settings.notifyScope === 'custom'
+      ? `custom (${(settings.notifyCategories || []).join(', ') || 'none'})`
+      : 'all scheduled blocks';
   const curStr = info.currentBlock
     ? `${info.currentBlock.label} (${info.currentBlock.startTime}-${info.currentBlock.endTime}, ${info.minutesRemaining}m left)`
     : 'Outside 09:00-24:00 schedule hours';
@@ -391,22 +407,24 @@ function buildGemmaVoicePrompt({ transcript, blocks, tasks, sessions, now }) {
     'Respond with ONE single raw JSON object only (no markdown fences, no commentary outside JSON).',
     '',
     'RULES:',
-    `- Valid intent values: "rebalance_kitchen", "add_tasks", "start_timer", "log_session", "swap_blocks", "daily_brief", "query".`,
-    `- Valid categorySlug values: ${categoryList}.`,
+    `- Valid intent values: "rebalance_kitchen", "add_tasks", "start_timer", "log_session", "swap_blocks", "set_flex_days", "update_notifications", "daily_brief", "query".`,
+    `- Existing categorySlug values: ${categoryList}. You may also create new concise kebab-case categorySlug values (e.g. "gym", "calculus-ii", "deep-work") whenever a new activity appears.`,
     '- dayOfWeek is integer 0..6 (Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6). slotIndex is integer 0..11.',
-    '- Mon-Thu (d=0..3) are sacred core days unless explicitly requested; Fri-Sun (d=4..6) are flexible.',
-    '- When applying Kitchen Duty, protect displaced FYP, DFN - Dev Mode, Study, and ASC blocks by relocating them into Free, Buffer, Outing, or Fun slots. Never remove Meals or Church unless asked.',
+    '- Respect current Flex Days when rebalancing; use "set_flex_days" when the user asks to add, set, or remove flexible days.',
+    '- Use "update_notifications" when the user asks to enable/disable notifications, change lead time, or choose which categories/blocks notify.',
     '- Keep spokenReply crisp and natural (1-2 short sentences, suitable for text-to-speech).',
-    '- Set requiresConfirmation=true for rebalance_kitchen, add_tasks, swap_blocks, start_timer, log_session; set requiresConfirmation=false for daily_brief and query.',
+    '- Set requiresConfirmation=true for rebalance_kitchen, add_tasks, swap_blocks, start_timer, log_session, set_flex_days, update_notifications; set requiresConfirmation=false for daily_brief and query.',
     '',
     'JSON SCHEMA:',
     '{',
-    '  "intent": "rebalance_kitchen" | "add_tasks" | "start_timer" | "log_session" | "swap_blocks" | "daily_brief" | "query",',
+    '  "intent": "rebalance_kitchen" | "add_tasks" | "start_timer" | "log_session" | "swap_blocks" | "set_flex_days" | "update_notifications" | "daily_brief" | "query",',
     '  "spokenReply": string,',
     '  "summary": string,',
     '  "requiresConfirmation": boolean,',
     '  "proposedChanges": [{"dayOfWeek": int, "slotIndex": int, "newLabel": string, "newCategorySlug": string, "notes": string, "isKitchenOverride": boolean, "reason": string}],',
     '  "proposedTasks": [{"title": string, "categorySlug": string, "priority": "low"|"medium"|"high"|"urgent", "estimateMinutes": int, "dueDate": "YYYY-MM-DD"|null, "scheduledDay": int|null, "scheduledSlot": int|null, "reason": string}],',
+    '  "proposedFlexDays": [int],',
+    '  "notificationPatch": {"notificationsEnabled": boolean, "notifyScope": "all"|"custom", "notifyCategories": [string], "notifyLeadMinutes": int},',
     '  "timerAction": {"mode": "block"|"pomodoro"|"stopwatch", "durationMinutes": int, "categorySlug": string, "taskTitle": string|null},',
     '  "sessionAction": {"categorySlug": string, "durationMinutes": int, "focusRating": int, "notes": string},',
     '  "swapAction": {"blockAId": string, "blockBId": string, "summary": string},',
@@ -418,6 +436,7 @@ function buildGemmaVoicePrompt({ transcript, blocks, tasks, sessions, now }) {
     `Now: ${info.dateKey} (${info.dayName}, d=${info.dayOfWeek}) ${info.timeLabel}`,
     `Current block: ${curStr}`,
     `Next block: ${nextStr}`,
+    `Flex days: ${flexStr} | Notifications: ${notifyStr}`,
     `7d focus: ${analytics.totalActualHours}h logged, ${analytics.adherencePct}% adherence, ${analytics.currentStreakDays}d streak, ${analytics.tasksOpen} open tasks.`,
     '',
     'TIMETABLE:',
@@ -468,14 +487,14 @@ function validateLlmResult(parsed, { transcript, blocks, model, latencyMs }) {
       if (seen.has(key)) continue;
       const cur = byKey.get(key);
       if (!cur) continue;
-      const cat = validCategory(ch.newCategorySlug, '');
+      const cat = validCategory(ch.newCategorySlug, validCategory(ch.newLabel, 'personal'));
       if (!cat) continue;
       seen.add(key);
       validChanges.push({
         dayOfWeek: d,
         slotIndex: s,
         currentLabel: cur.label,
-        newLabel: String(ch.newLabel || CATEGORY_BY_SLUG[cat].name).trim(),
+        newLabel: String(ch.newLabel || formatCategoryDisplayName(cat)).trim(),
         newCategorySlug: cat,
         notes: String(ch.notes || '').trim(),
         isKitchenOverride:
@@ -580,6 +599,34 @@ function validateLlmResult(parsed, { transcript, blocks, model, latencyMs }) {
         : [],
     };
     result.requiresConfirmation = false;
+  }
+
+  if (intent === 'set_flex_days' || Array.isArray(parsed.proposedFlexDays)) {
+    const rawDays = Array.isArray(parsed.proposedFlexDays) ? parsed.proposedFlexDays : [];
+    const uniqueDays = Array.from(
+      new Set(rawDays.map((d) => clampDay(d)).filter((d) => d !== null))
+    ).sort((a, b) => a - b);
+    result.proposedFlexDays = uniqueDays;
+  }
+
+  if (intent === 'update_notifications' && parsed.notificationPatch && typeof parsed.notificationPatch === 'object') {
+    const np = parsed.notificationPatch;
+    const patch = {};
+    if (typeof np.notificationsEnabled === 'boolean') {
+      patch.notificationsEnabled = np.notificationsEnabled;
+    }
+    if (np.notifyScope === 'all' || np.notifyScope === 'custom') {
+      patch.notifyScope = np.notifyScope;
+    }
+    if (Array.isArray(np.notifyCategories)) {
+      patch.notifyCategories = Array.from(
+        new Set(np.notifyCategories.map((c) => slugifyCategory(c)).filter((c) => c && c !== 'personal'))
+      );
+    }
+    if (Number.isFinite(Number(np.notifyLeadMinutes))) {
+      patch.notifyLeadMinutes = Math.max(0, Math.min(30, Math.round(Number(np.notifyLeadMinutes))));
+    }
+    result.notificationPatch = patch;
   }
 
   if (intent === 'query') {
@@ -996,7 +1043,7 @@ function offlineAddTasks(transcript, blocks, now) {
 
   const count = proposedTasks.length;
   const first = proposedTasks[0];
-  const catName = CATEGORY_BY_SLUG[first.categorySlug]?.name || first.categorySlug;
+  const catName = formatCategoryDisplayName(first.categorySlug);
   return {
     intent: 'add_tasks',
     spokenReply:
@@ -1033,7 +1080,7 @@ function offlineStartTimer(transcript, blocks, now) {
 
   const defaultCat = info.currentBlock?.categorySlug || 'study';
   const categorySlug = inferCategory(transcript, defaultCat);
-  const catName = CATEGORY_BY_SLUG[categorySlug]?.name || categorySlug;
+  const catName = formatCategoryDisplayName(categorySlug);
 
   // Extract optional task phrase after "for" or "on"
   const forMatch = transcript.match(/\b(?:for|on)\s+([a-zA-Z0-9\s\-]{3,60})/i);
@@ -1075,7 +1122,7 @@ function offlineLogSession(transcript, blocks, now) {
   }
 
   const categorySlug = inferCategory(transcript, info.currentBlock?.categorySlug || 'study');
-  const catName = CATEGORY_BY_SLUG[categorySlug]?.name || categorySlug;
+  const catName = formatCategoryDisplayName(categorySlug);
 
   // Strip command scaffolding to leave meaningful session notes
   const notes = transcript
@@ -1177,7 +1224,7 @@ function offlineDailyBrief(transcript, blocks, tasks, sessions, checkins, now) {
     .sort((a, b) => (prioRank[a.priority] ?? 2) - (prioRank[b.priority] ?? 2))
     .slice(0, 3)
     .map((t) => {
-      const cat = CATEGORY_BY_SLUG[t.categorySlug]?.name || t.categorySlug;
+      const cat = formatCategoryDisplayName(t.categorySlug);
       return `[${cat}] ${t.title} (${t.estimateMinutes}m, ${t.priority})`;
     });
   if (priorities.length === 0) {
@@ -1318,6 +1365,137 @@ function offlineScheduleQuery(transcript, blocks, tasks, sessions, now) {
   };
 }
 
+function offlineSetFlexDays(transcript, currentFlexDays = []) {
+  const lower = String(transcript || '').toLowerCase();
+  const base = new Set(Array.isArray(currentFlexDays) ? currentFlexDays : []);
+
+  if (/\b(clear|remove all|no|none)\b/.test(lower)) {
+    return {
+      intent: 'set_flex_days',
+      proposedFlexDays: [],
+      requiresConfirmation: true,
+      spokenReply: 'I will clear all Flex Days so every day is treated as core.',
+      summary: 'Clear all Flex Days',
+    };
+  }
+
+  let mentioned = [];
+  if (/\bweekends?\b/.test(lower)) {
+    mentioned = [4, 5, 6];
+  } else {
+    const foundSet = new Set();
+    const tokens = lower.match(/\b[a-z]+\b/g) || [];
+    for (const tok of tokens) {
+      if (DAY_NAME_MAP[tok] !== undefined) {
+        foundSet.add(DAY_NAME_MAP[tok]);
+      }
+    }
+    mentioned = Array.from(foundSet).sort((a, b) => a - b);
+  }
+
+  if (!mentioned.length) {
+    return {
+      intent: 'query',
+      requiresConfirmation: false,
+      spokenReply: 'Tell me which days to mark or remove as Flex Days — for example, "Make Friday and Saturday flex days".',
+      summary: 'Specify days to update Flex Days.',
+    };
+  }
+
+  const isRemove = /\b(remove|unset|unmark|disable|off|drop)\b/.test(lower);
+  const isAdd = /\b(add|also|include)\b/.test(lower);
+
+  let nextSet;
+  if (isRemove) {
+    nextSet = new Set(base);
+    mentioned.forEach((d) => nextSet.delete(d));
+  } else if (isAdd) {
+    nextSet = new Set([...base, ...mentioned]);
+  } else {
+    nextSet = new Set(mentioned);
+  }
+
+  const nextDays = Array.from(nextSet).sort((a, b) => a - b);
+  const dayNames = nextDays.length
+    ? nextDays.map((d) => DAYS[d].short).join(', ')
+    : 'None';
+
+  return {
+    intent: 'set_flex_days',
+    proposedFlexDays: nextDays,
+    requiresConfirmation: true,
+    spokenReply: `I'll update your Flex Days to: ${dayNames}.`,
+    summary: `Flex Days → ${dayNames}`,
+  };
+}
+
+function offlineUpdateNotifications(transcript, settings = {}, blocks = []) {
+  const lower = String(transcript || '').toLowerCase();
+
+  if (/\b(turn off|disable|mute all|stop)\b/.test(lower) && /\b(notif|alert|reminder)\b/.test(lower)) {
+    return {
+      intent: 'update_notifications',
+      notificationPatch: { notificationsEnabled: false },
+      requiresConfirmation: true,
+      spokenReply: 'I will turn off schedule and timer notifications.',
+      summary: 'Notifications → Off',
+    };
+  }
+
+  if (/\b(all blocks|everything|all categories)\b/.test(lower)) {
+    return {
+      intent: 'update_notifications',
+      notificationPatch: { notificationsEnabled: true, notifyScope: 'all', notifyCategories: [] },
+      requiresConfirmation: true,
+      spokenReply: 'I will enable notifications for all scheduled blocks.',
+      summary: 'Notify → All scheduled blocks',
+    };
+  }
+
+  // Extract category names after "for" or "only"
+  const afterFor = transcript.match(/\b(?:only\s+for|for|only|include)\s+(.+)$/i)?.[1] || '';
+  const pieces = afterFor
+    .split(/,|\band\b/i)
+    .map((s) => s.replace(/\b(blocks?|categories|notifications?|alerts?|please)\b/gi, '').trim())
+    .filter((s) => s.length >= 2);
+
+  if (pieces.length > 0) {
+    const slugs = Array.from(new Set(pieces.map((p) => slugifyCategory(p))));
+    const names = pieces.join(', ');
+    return {
+      intent: 'update_notifications',
+      notificationPatch: {
+        notificationsEnabled: true,
+        notifyScope: 'custom',
+        notifyCategories: slugs,
+      },
+      requiresConfirmation: true,
+      spokenReply: `I will set notifications to only alert you for ${names}.`,
+      summary: `Notify only → ${names}`,
+    };
+  }
+
+  const leadMatch = lower.match(/(\d{1,2})\s*(?:min|mins|minute|minutes)\s*(?:before|early|ahead)?/);
+  if (leadMatch) {
+    const mins = Math.max(0, Math.min(30, parseInt(leadMatch[1], 10)));
+    return {
+      intent: 'update_notifications',
+      notificationPatch: { notificationsEnabled: true, notifyLeadMinutes: mins },
+      requiresConfirmation: true,
+      spokenReply: `I will remind you ${mins} minutes before each block starts.`,
+      summary: `Reminder lead time → ${mins} min before`,
+    };
+  }
+
+  return {
+    intent: 'update_notifications',
+    notificationPatch: { notificationsEnabled: true },
+    requiresConfirmation: true,
+    spokenReply: 'I will enable schedule and focus timer notifications.',
+    summary: 'Notifications → Enabled',
+  };
+}
+
 /**
  * Deterministic local voice command router. Instant, zero network calls.
  */
@@ -1327,6 +1505,7 @@ export function runOfflineVoiceCommand({
   tasks = [],
   sessions = [],
   checkins = [],
+  settings = {},
   now = new Date(),
 }) {
   const t0 = nowMs();
@@ -1335,8 +1514,16 @@ export function runOfflineVoiceCommand({
 
   let payload;
 
+  // 0a. Set / remove Flex Days
+  if (/\bflex(?:ible)?\s*days?\b|\bweekends?\s+as\s+flex/i.test(lower)) {
+    payload = offlineSetFlexDays(cleanTranscript, settings?.flexDays || []);
+  }
+  // 0b. Notification preferences & category filters
+  else if (/\b(notify|notification|notifications|alert|alerts|reminder|reminders)\b/i.test(lower)) {
+    payload = offlineUpdateNotifications(cleanTranscript, settings, blocks);
+  }
   // 1. Kitchen duty / rebalancing
-  if (
+  else if (
     /\b(kitchen|cook|cooking|meal prep|rebalance|kitchen mode|kitchen duty)\b/.test(lower)
   ) {
     payload = offlineRebalanceKitchen(cleanTranscript, blocks);
@@ -1440,6 +1627,7 @@ export async function processVoiceCommand(arg1, arg2) {
         blocks,
         tasks,
         sessions,
+        settings,
         now,
       });
 
@@ -1477,6 +1665,7 @@ export async function processVoiceCommand(arg1, arg2) {
         tasks,
         sessions,
         checkins,
+        settings,
         now,
       });
       const reason = err?.message ? ` (${err.message})` : '';
@@ -1494,6 +1683,7 @@ export async function processVoiceCommand(arg1, arg2) {
     tasks,
     sessions,
     checkins,
+    settings,
     now,
   });
 }

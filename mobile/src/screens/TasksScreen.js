@@ -13,7 +13,6 @@ import {
   DAYS_SHORT,
   RADIUS,
   TABULAR_NUMS,
-  TASK_FILTER_CATEGORIES,
   cardShadow,
   formatDuration,
   formatTimeRange,
@@ -32,6 +31,7 @@ export default function TasksScreen({ theme, onToast }) {
   const {
     blocks,
     tasks,
+    categories,
     settings,
     addTask,
     updateTask,
@@ -40,6 +40,11 @@ export default function TasksScreen({ theme, onToast }) {
     startTimer,
     setActiveTab,
   } = useApp();
+
+  const filterCategories = useMemo(
+    () => (categories || []).filter((c) => c.slug !== 'personal'),
+    [categories]
+  );
 
   const [statusFilter, setStatusFilter] = useState('active'); // 'active' | 'done'
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -204,77 +209,79 @@ export default function TasksScreen({ theme, onToast }) {
           })}
         </View>
 
-        {/* Horizontal Category Filter Pills */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.catFilterRow}
-        >
-          <Pressable
-            onPress={() => {
-              hapticSelection();
-              setCategoryFilter('all');
-            }}
-            style={({ pressed }) => [
-              styles.catFilterPill,
-              {
-                backgroundColor:
-                  categoryFilter === 'all' ? theme.primary : theme.surface,
-                borderColor:
-                  categoryFilter === 'all' ? theme.primary : theme.border,
-                transform: [{ scale: pressed ? 0.97 : 1 }],
-              },
-            ]}
+        {/* Horizontal Category Filter Pills (shown once categories exist) */}
+        {filterCategories.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.catFilterRow}
           >
-            <Text
-              style={[
-                styles.catFilterText,
+            <Pressable
+              onPress={() => {
+                hapticSelection();
+                setCategoryFilter('all');
+              }}
+              style={({ pressed }) => [
+                styles.catFilterPill,
                 {
-                  color:
-                    categoryFilter === 'all'
-                      ? theme.primaryInk
-                      : theme.inkSecondary,
+                  backgroundColor:
+                    categoryFilter === 'all' ? theme.primary : theme.surface,
+                  borderColor:
+                    categoryFilter === 'all' ? theme.primary : theme.border,
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
                 },
               ]}
             >
-              All
-            </Text>
-          </Pressable>
-
-          {TASK_FILTER_CATEGORIES.map((slug) => {
-            const cat = getCategory(slug);
-            const active = categoryFilter === slug;
-            return (
-              <Pressable
-                key={slug}
-                onPress={() => {
-                  hapticSelection();
-                  setCategoryFilter(slug);
-                }}
-                style={({ pressed }) => [
-                  styles.catFilterPill,
+              <Text
+                style={[
+                  styles.catFilterText,
                   {
-                    backgroundColor: active
-                      ? getCategoryTint(slug, isDark)
-                      : theme.surface,
-                    borderColor: active ? cat.color : theme.border,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                    color:
+                      categoryFilter === 'all'
+                        ? theme.primaryInk
+                        : theme.inkSecondary,
                   },
                 ]}
               >
-                <View style={[styles.catDot, { backgroundColor: cat.color }]} />
-                <Text
-                  style={[
-                    styles.catFilterText,
-                    { color: active ? cat.color : theme.ink },
+                All
+              </Text>
+            </Pressable>
+
+            {filterCategories.map((cat) => {
+              const slug = cat.slug;
+              const active = categoryFilter === slug;
+              return (
+                <Pressable
+                  key={slug}
+                  onPress={() => {
+                    hapticSelection();
+                    setCategoryFilter(slug);
+                  }}
+                  style={({ pressed }) => [
+                    styles.catFilterPill,
+                    {
+                      backgroundColor: active
+                        ? getCategoryTint(slug, isDark, categories)
+                        : theme.surface,
+                      borderColor: active ? cat.color : theme.border,
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                    },
                   ]}
                 >
-                  {cat.shortName}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  <View style={[styles.catDot, { backgroundColor: cat.color }]} />
+                  <Text
+                    style={[
+                      styles.catFilterText,
+                      { color: active ? cat.color : theme.ink },
+                    ]}
+                  >
+                    {cat.shortName || cat.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
 
       {/* Task List */}

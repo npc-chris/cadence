@@ -35,19 +35,18 @@ export default function TimetableScreen({
   onVoiceRebalance,
   onImportResult,
   onOpenSync,
+  onOpenGuide,
 }) {
   const {
     blocks,
     tasks,
-    presets,
-    activePresetId,
+    categories,
     settings,
     canUndo,
     currentBlockInfo,
     updateBlock,
     undoBlockChanges,
-    applyPreset,
-    savePreset,
+    toggleFlexDay,
     startTimer,
     importTimetableFile,
     setActiveTab,
@@ -57,15 +56,11 @@ export default function TimetableScreen({
   const [selectedDay, setSelectedDay] = useState(todayIdx);
   const [viewMode, setViewMode] = useState('day'); // 'day' | 'week'
   const [editingBlock, setEditingBlock] = useState(null);
-  const [savingPreset, setSavingPreset] = useState(false);
-  const [presetName, setPresetName] = useState('');
   const [importing, setImporting] = useState(false);
 
   const isDark = theme.mode === 'dark';
-  const kitchenDays = Array.isArray(settings?.kitchenDays)
-    ? settings.kitchenDays
-    : [4, 5, 6];
-  const isSelectedFlexDay = kitchenDays.includes(selectedDay);
+  const flexDays = Array.isArray(settings?.flexDays) ? settings.flexDays : [];
+  const isSelectedFlexDay = flexDays.includes(selectedDay);
 
   const currentBlockId =
     currentBlockInfo?.currentBlock?.id ||
@@ -203,14 +198,31 @@ export default function TimetableScreen({
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={{ flexShrink: 1, minWidth: 120 }}>
+        <View style={{ flexShrink: 1, minWidth: 100 }}>
           <Text style={[styles.title, { color: theme.ink }]}>Timetable</Text>
-          <Text style={[styles.subtitle, { color: theme.inkSecondary }, TABULAR_NUMS]}>
-            {DAYS_FULL[selectedDay]} · {totalDayHours}h focused blocks
-          </Text>
         </View>
 
         <View style={styles.headerRight}>
+          {onOpenGuide ? (
+            <Pressable
+              onPress={() => {
+                hapticLight();
+                onOpenGuide();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Timetable format guide"
+              style={({ pressed }) => [
+                styles.undoBtn,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="help-circle-outline" size={17} color={theme.inkSecondary} />
+            </Pressable>
+          ) : null}
           {onOpenSync ? (
             <Pressable
               onPress={() => {
@@ -308,138 +320,98 @@ export default function TimetableScreen({
         </View>
       </View>
 
-      {/* Preset Pill Switcher */}
-      <View style={styles.presetWrap}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.presetRow}
-        >
-          {(presets || []).map((preset) => {
-            const active = activePresetId === preset.id;
-            return (
-              <Pressable
-                key={preset.id}
-                onPress={() => handleApplyPreset(preset)}
-                style={({ pressed }) => [
-                  styles.presetPill,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surface,
-                    borderColor: active ? theme.primary : theme.border,
-                    transform: [{ scale: pressed ? 0.97 : 1 }],
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.presetText,
-                    { color: active ? theme.primaryInk : theme.inkSecondary },
+      {/* Day Switcher Strip (shown in Day view) */}
+      {viewMode === 'day' ? (
+        <View style={{ gap: 8 }}>
+          <View style={styles.dayStrip}>
+            {DAYS_SHORT.map((label, idx) => {
+              const active = selectedDay === idx;
+              const isToday = idx === todayIdx;
+              const isFlex = flexDays.includes(idx);
+              return (
+                <Pressable
+                  key={label}
+                  onPress={() => {
+                    hapticSelection();
+                    setSelectedDay(idx);
+                  }}
+                  style={({ pressed }) => [
+                    styles.dayPill,
+                    {
+                      backgroundColor: active ? theme.primary : theme.surface,
+                      borderColor: active ? theme.primary : theme.border,
+                      transform: [{ scale: pressed ? 0.96 : 1 }],
+                    },
                   ]}
                 >
-                  {preset.name}
-                </Text>
-              </Pressable>
-            );
-          })}
+                  <Text
+                    style={[
+                      styles.dayPillText,
+                      { color: active ? theme.primaryInk : theme.ink },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                  <View style={styles.dayDotsRow}>
+                    {isToday ? (
+                      <View
+                        style={[
+                          styles.dayDot,
+                          { backgroundColor: active ? theme.accent : theme.ink },
+                        ]}
+                      />
+                    ) : null}
+                    {isFlex ? (
+                      <View
+                        style={[
+                          styles.dayDot,
+                          { backgroundColor: theme.kitchen },
+                        ]}
+                      />
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
 
-          <Pressable
-            onPress={() => {
-              hapticSelection();
-              setSavingPreset((prev) => !prev);
-            }}
-            style={({ pressed }) => [
-              styles.presetPill,
-              {
-                backgroundColor: theme.surfaceAlt,
-                borderColor: theme.border,
-                transform: [{ scale: pressed ? 0.97 : 1 }],
-              },
-            ]}
-          >
-            <Ionicons name="add" size={15} color={theme.ink} />
-            <Text style={[styles.presetText, { color: theme.ink }]}>Save</Text>
-          </Pressable>
-        </ScrollView>
-
-        {savingPreset ? (
-          <View
-            style={[
-              styles.savePresetBar,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <TextInput
-              value={presetName}
-              onChangeText={setPresetName}
-              onSubmitEditing={handleSavePreset}
-              placeholder="Preset name (e.g. Exam Week)…"
-              placeholderTextColor={theme.inkMuted}
-              style={[styles.savePresetInput, { color: theme.ink }]}
-            />
+          <View style={styles.flexBarRow}>
             <Pressable
-              onPress={handleSavePreset}
-              style={[styles.savePresetConfirm, { backgroundColor: theme.primary }]}
+              onPress={() => {
+                hapticSelection();
+                const updated = toggleFlexDay(selectedDay);
+                if (onToast) {
+                  const on = updated.includes(selectedDay);
+                  onToast(
+                    on
+                      ? `${DAYS_FULL[selectedDay]} marked as a Flex Day`
+                      : `${DAYS_FULL[selectedDay]} set as a Core Day`
+                  );
+                }
+              }}
+              style={[
+                styles.flexTogglePill,
+                {
+                  backgroundColor: isSelectedFlexDay ? theme.kitchenSoft : theme.surface,
+                  borderColor: isSelectedFlexDay ? theme.kitchen : theme.border,
+                },
+              ]}
             >
-              <Text style={[styles.savePresetConfirmText, { color: theme.primaryInk }]}>
-                Save
+              <Ionicons
+                name={isSelectedFlexDay ? 'options' : 'options-outline'}
+                size={14}
+                color={isSelectedFlexDay ? theme.kitchen : theme.inkSecondary}
+              />
+              <Text
+                style={[
+                  styles.flexToggleText,
+                  { color: isSelectedFlexDay ? theme.kitchen : theme.inkSecondary },
+                ]}
+              >
+                {DAYS_SHORT[selectedDay]} Flex Day: {isSelectedFlexDay ? 'On' : 'Off'}
               </Text>
             </Pressable>
           </View>
-        ) : null}
-      </View>
-
-      {/* Day Switcher Strip (shown in Day view) */}
-      {viewMode === 'day' ? (
-        <View style={styles.dayStrip}>
-          {DAYS_SHORT.map((label, idx) => {
-            const active = selectedDay === idx;
-            const isToday = idx === todayIdx;
-            const isFlex = kitchenDays.includes(idx);
-            return (
-              <Pressable
-                key={label}
-                onPress={() => {
-                  hapticSelection();
-                  setSelectedDay(idx);
-                }}
-                style={({ pressed }) => [
-                  styles.dayPill,
-                  {
-                    backgroundColor: active ? theme.primary : theme.surface,
-                    borderColor: active ? theme.primary : theme.border,
-                    transform: [{ scale: pressed ? 0.96 : 1 }],
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.dayPillText,
-                    { color: active ? theme.primaryInk : theme.ink },
-                  ]}
-                >
-                  {label}
-                </Text>
-                <View style={styles.dayDotsRow}>
-                  {isToday ? (
-                    <View
-                      style={[
-                        styles.dayDot,
-                        { backgroundColor: active ? theme.accent : theme.ink },
-                      ]}
-                    />
-                  ) : null}
-                  {isFlex ? (
-                    <View
-                      style={[
-                        styles.dayDot,
-                        { backgroundColor: theme.kitchen },
-                      ]}
-                    />
-                  ) : null}
-                </View>
-              </Pressable>
-            );
-          })}
         </View>
       ) : null}
 
@@ -503,7 +475,7 @@ export default function TimetableScreen({
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* Contextual Kitchen / Flex Weekend Banner on Fri–Sun */}
+          {/* Contextual Flex Day Banner */}
           {isSelectedFlexDay ? (
             <View
               style={[
@@ -512,13 +484,13 @@ export default function TimetableScreen({
               ]}
             >
               <View style={styles.kitchenBannerTop}>
-                <Ionicons name="restaurant-outline" size={18} color={theme.kitchen} />
+                <Ionicons name="options-outline" size={18} color={theme.kitchen} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.kitchenBannerTitle, { color: theme.ink }]}>
-                    Fri–Sun Flex · Kitchen Window
+                    {DAYS_FULL[selectedDay]} · Flex Day
                   </Text>
                   <Text style={[styles.kitchenBannerDesc, { color: theme.inkSecondary }]}>
-                    Blocks on weekends stay flexible so you can rebalance around kitchen duty.
+                    This day is marked flexible so you or AI can easily shift blocks around.
                   </Text>
                 </View>
               </View>
@@ -529,7 +501,7 @@ export default function TimetableScreen({
                     hapticSelection();
                     if (typeof onVoiceRebalance === 'function') {
                       onVoiceRebalance(
-                        `I'm in the kitchen ${DAYS_SHORT[selectedDay]} 2 to 5, shift my study and FYP blocks`
+                        `Rebalance ${DAYS_SHORT[selectedDay]} around a change in plans`
                       );
                     }
                   }}
@@ -543,34 +515,16 @@ export default function TimetableScreen({
                 >
                   <Ionicons name="mic-outline" size={15} color="#FFFFFF" />
                   <Text style={styles.kitchenPrimaryText}>
-                    Voice Rebalance Fri–Sun
+                    Rebalance {DAYS_SHORT[selectedDay]} with Voice
                   </Text>
                 </Pressable>
-
-                {kitchenPreset && activePresetId !== kitchenPreset.id ? (
-                  <Pressable
-                    onPress={() => handleApplyPreset(kitchenPreset)}
-                    style={({ pressed }) => [
-                      styles.kitchenSecondaryBtn,
-                      {
-                        backgroundColor: theme.surface,
-                        borderColor: theme.kitchen,
-                        transform: [{ scale: pressed ? 0.97 : 1 }],
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.kitchenSecondaryText, { color: theme.kitchen }]}>
-                      Kitchen Preset
-                    </Text>
-                  </Pressable>
-                ) : null}
               </View>
             </View>
           ) : null}
 
           {/* Day Schedule Cards */}
           {dayBlocks.map((block) => {
-            const cat = getCategory(block.categorySlug);
+            const cat = getCategory(block.categorySlug, categories);
             const isNow = block.id === currentBlockId;
             const slottedCount = taskCountBySlot[`${block.dayOfWeek}-${block.slotIndex}`] || 0;
             return (
@@ -723,7 +677,7 @@ export default function TimetableScreen({
                 <View style={styles.matrixTimeCol} />
                 {DAYS_SHORT.map((d, dayIdx) => {
                   const isToday = dayIdx === todayIdx;
-                  const isFlex = kitchenDays.includes(dayIdx);
+                  const isFlex = flexDays.includes(dayIdx);
                   return (
                     <Pressable
                       key={d}
@@ -785,7 +739,7 @@ export default function TimetableScreen({
                         />
                       );
                     }
-                    const cat = getCategory(b.categorySlug);
+                    const cat = getCategory(b.categorySlug, categories);
                     return (
                       <Pressable
                         key={dayIdx}
@@ -796,7 +750,7 @@ export default function TimetableScreen({
                         style={({ pressed }) => [
                           styles.matrixCell,
                           {
-                            backgroundColor: getCategoryTint(cat.slug, isDark),
+                            backgroundColor: getCategoryTint(cat.slug, isDark, categories),
                             borderColor:
                               b.id === currentBlockId ? theme.accent : theme.border,
                             borderWidth: b.id === currentBlockId ? 1.5 : 1,
@@ -1232,5 +1186,24 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     lineHeight: 14,
+  },
+  flexBarRow: {
+    paddingHorizontal: 18,
+    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  flexTogglePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+  },
+  flexToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

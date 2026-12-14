@@ -45,16 +45,20 @@ test('default 84-block timetable is clean Open slate with empty starter tasks an
   const blocks = createDefaultBlocks();
   assert.equal(DAYS.length, 7);
   assert.equal(SLOTS.length, 12);
-  assert.equal(CATEGORIES.length, 12);
+  assert.equal(CATEGORIES.length, 1);
+  assert.equal(CATEGORIES[0].name, 'Open');
   assert.equal(GEMMA_MODELS.length, 4);
   assert.equal(DEFAULT_SETTINGS.model, 'gemma-4-26b-a4b-it');
+  assert.equal(DEFAULT_SETTINGS.flexDays.length, 0);
+  assert.equal(DEFAULT_SETTINGS.notifyScope, 'all');
+  assert.equal(DEFAULT_SETTINGS.hasCompletedOnboarding, false);
   assert.equal(blocks.length, 84);
 
   for (const blk of blocks) {
     assert.equal(blk.label, 'Open');
     assert.equal(blk.categorySlug, 'personal');
     assert.equal(blk.notes, '');
-    assert.equal(blk.isFlexible, blk.dayOfWeek >= 4);
+    assert.equal(blk.isFlexible, false);
     assert.equal(blk.isKitchenOverride, false);
     assert.ok(getCategoryBySlug(blk.categorySlug));
   }
@@ -283,6 +287,32 @@ test('offline router: start focus timer, log session, query, and briefings', () 
   assert.match(morningBrief.briefing.title, /Morning/i);
   assert.ok(morningBrief.briefing.priorities.length > 0);
 
+  // Flex days & notification category voice commands
+  const flexCmd = runOfflineVoiceCommand({
+    transcript: 'Make Friday and Saturday flex days',
+    blocks,
+    tasks,
+    sessions: [],
+    settings: { ...DEFAULT_SETTINGS, flexDays: [] },
+    now: monMorning,
+  });
+  assert.equal(flexCmd.intent, 'set_flex_days');
+  assert.deepEqual(flexCmd.proposedFlexDays, [4, 5]);
+  assert.equal(flexCmd.requiresConfirmation, true);
+
+  const notifyCmd = runOfflineVoiceCommand({
+    transcript: 'Notify me only for Study and Deep Work',
+    blocks,
+    tasks,
+    sessions: [],
+    settings: DEFAULT_SETTINGS,
+    now: monMorning,
+  });
+  assert.equal(notifyCmd.intent, 'update_notifications');
+  assert.equal(notifyCmd.notificationPatch.notifyScope, 'custom');
+  assert.deepEqual(notifyCmd.notificationPatch.notifyCategories, ['study', 'deep-work']);
+  assert.equal(notifyCmd.requiresConfirmation, true);
+
   const eveningBrief = runOfflineVoiceCommand({
     transcript: 'Evening review',
     blocks,
@@ -398,7 +428,7 @@ test('processVoiceCommand calls Google AI Studio Gemma 4 with x-goog-api-key, pa
     assert.equal(result.usedLlm, true);
     assert.equal(result.model, 'gemma-4-26b-a4b-it');
     assert.equal(result.intent, 'rebalance_kitchen');
-    assert.equal(result.proposedChanges.length, 2);
+    assert.equal(result.proposedChanges.length, 3);
     assert.equal(result.proposedChanges[0].currentLabel, 'Deep Work');
     assert.equal(result.proposedChanges[1].currentLabel, 'Free');
   } finally {
@@ -958,7 +988,7 @@ test('parseOfflineTimetableText parses CSV Mon..Sun columns and time rows into p
   const friAfternoon = changes.find((c) => c.dayOfWeek === 4 && c.slotIndex === 3);
   assert.ok(friAfternoon);
   assert.equal(friAfternoon.newLabel, 'Kitchen Duty');
-  assert.equal(friAfternoon.newCategorySlug, 'kitchen');
+  assert.equal(friAfternoon.newCategorySlug, 'kitchen-duty');
   assert.equal(friAfternoon.isKitchenOverride, true);
 });
 
