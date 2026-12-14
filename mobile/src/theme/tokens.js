@@ -257,28 +257,40 @@ export const DAYS_FULL = [
 
 export const GEMMA_MODELS = [
   {
-    id: 'gemma-4-26b-a4b-it',
-    name: 'Gemma 4 26B MoE',
-    badge: 'Fast · Default',
-    description: '4B active parameters — ultra-snappy for voice commands.',
+    id: 'openrouter/free',
+    name: 'OpenRouter Free Auto',
+    badge: 'Auto · Default',
+    description: 'Automatically routes to the best live free text model.',
   },
   {
-    id: 'gemma-4-31b-it',
-    name: 'Gemma 4 31B Dense',
+    id: 'google/gemma-4-26b-a4b-it:free',
+    name: 'Gemma 4 26B A4B (Free)',
+    badge: 'Fast MoE',
+    description: 'Fast open-weights Gemma 4 MoE on OpenRouter free tier.',
+  },
+  {
+    id: 'google/gemma-4-31b-it:free',
+    name: 'Gemma 4 31B (Free)',
     badge: 'Deep Reasoning',
-    description: 'Strongest multi-day schedule rebalancing & complex tradeoffs.',
+    description: 'Dense 31B Gemma 4 — deeper reasoning & multi-day rebalancing.',
   },
   {
-    id: 'gemma-3-27b-it',
-    name: 'Gemma 3 27B',
-    badge: 'Stable',
-    description: 'Proven high-accuracy JSON instruction following.',
+    id: 'nvidia/nemotron-3.5-lightning:free',
+    name: 'Nemotron 3.5 Lightning (Free)',
+    badge: 'Ultra Fast',
+    description: 'Ultra-fast NVIDIA model for snappy voice & JSON parsing.',
   },
   {
-    id: 'gemma-3-12b-it',
-    name: 'Gemma 3 12B',
-    badge: 'Lightweight',
-    description: 'Fast compact fallback when low latency matters most.',
+    id: 'z-ai/glm-5.3:free',
+    name: 'GLM 5.3 (Free)',
+    badge: 'Structured',
+    description: 'Strong multilingual & structured timetable planning.',
+  },
+  {
+    id: 'meta/muse-ember-1.1:free',
+    name: 'Meta Muse Ember 1.1 (Free)',
+    badge: 'Compact',
+    description: 'Fast Meta free-tier instruction model.',
   },
 ];
 
