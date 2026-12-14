@@ -14,6 +14,10 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
 import {
+  normalizeTimeHHMM,
+  parseTimeToMinutes,
+} from '../data/seed';
+import {
   DAYS_FULL,
   RADIUS,
   TABULAR_NUMS,
@@ -29,35 +33,54 @@ import {
 export default function BlockEditorSheet({
   visible,
   block,
+  mode = 'edit',
+  dayOfWeek = 0,
   onClose,
   onSave,
+  onCreate,
+  onDelete,
   onStartFocus,
   theme,
 }) {
   const { categories, ensureCategory } = useApp();
   const [label, setLabel] = useState('');
+  const [startTime, setStartTime] = useState('09:00');
+  const [endTime, setEndTime] = useState('10:00');
   const [categorySlug, setCategorySlug] = useState('personal');
   const [newCatName, setNewCatName] = useState('');
   const [notes, setNotes] = useState('');
   const [isFlexible, setIsFlexible] = useState(false);
-  const [isKitchenOverride, setIsKitchenOverride] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const isCreate = mode === 'create' || !block?.id;
 
   useEffect(() => {
-    if (visible && block) {
-      setLabel(block.label || '');
-      setCategorySlug(block.categorySlug || 'personal');
+    if (visible) {
+      setLabel(block?.label || '');
+      setStartTime(block?.startTime || '09:00');
+      setEndTime(block?.endTime || '10:00');
+      setCategorySlug(block?.categorySlug || 'personal');
       setNewCatName('');
-      setNotes(block.notes || '');
-      setIsFlexible(Boolean(block.isFlexible));
-      setIsKitchenOverride(Boolean(block.isKitchenOverride));
+      setNotes(block?.notes || '');
+      setIsFlexible(Boolean(block?.isFlexible));
+      setErrorMsg('');
     }
   }, [visible, block]);
 
-  if (!block) return null;
+  if (!visible) return null;
+  if (!isCreate && !block) return null;
 
   const isDark = theme.mode === 'dark';
-  const dayName = DAYS_FULL[block.dayOfWeek] || 'Day';
-  const timeRange = formatTimeRange(block.startTime, block.endTime);
+  const activeDay = block?.dayOfWeek ?? dayOfWeek ?? 0;
+  const dayName = DAYS_FULL[activeDay] || 'Day';
+  const normStart = normalizeTimeHHMM(startTime);
+  const normEnd = normalizeTimeHHMM(endTime);
+  const startMin = normStart ? parseTimeToMinutes(normStart) : null;
+  const endMin = normEnd ? parseTimeToMinutes(normEnd) : null;
+  const liveDuration =
+    startMin !== null && endMin !== null && endMin > startMin ? endMin - startMin : 0;
+  const timeRange =
+    normStart && normEnd ? formatTimeRange(normStart, normEnd) : `${startTime} – ${endTime}`;
 
   const handleSelectCategory = (slug) => {
     hapticSelection();
@@ -67,21 +90,58 @@ export default function BlockEditorSheet({
     if (!label.trim() || label.trim() === prevCat.name) {
       setLabel(nextCat.name);
     }
-    if (slug === 'kitchen') {
-      setIsKitchenOverride(true);
-    }
   };
 
   const handleSave = () => {
-    hapticSuccess();
+    setErrorMsg('');
+    if (!normStart || !normEnd) {
+      hapticLight();
+      setErrorMsg('Enter valid start and end times (e.g. 09:00, 1:30pm, or 14:45).');
+      return;
+    }
+    if (endMin <= startMin) {
+      hapticLight();
+      setErrorMsg('End time must be after start time.');
+      return;
+    }
+
     const finalLabel = label.trim() || getCategory(categorySlug).name;
-    onSave(block.id, {
-      label: finalLabel,
-      categorySlug,
-      notes: notes.trim(),
-      isFlexible,
-      isKitchenOverride,
-    });
+    let res;
+    if (isCreate && typeof onCreate === 'function') {
+      res = onCreate({
+        dayOfWeek: activeDay,
+        startTime: normStart,
+        endTime: normEnd,
+        label: finalLabel,
+        categorySlug,
+        notes: notes.trim(),
+        isFlexible,
+      });
+    } else if (typeof onSave === 'function' && block?.id) {
+      res = onSave(block.id, {
+        startTime: normStart,
+        endTime: normEnd,
+        label: finalLabel,
+        categorySlug,
+        notes: notes.trim(),
+        isFlexible,
+      });
+    }
+
+    if (res && res.ok === false) {
+      hapticLight();
+      setErrorMsg(res.error || 'That time is already reserved for another block.');
+      return;
+    }
+
+    hapticSuccess();
+    onClose();
+  };
+
+  const handleDelete = () => {
+    if (!block?.id || typeof onDelete !== 'function') return;
+    hapticLight();
+    onDelete(block.id);
     onClose();
   };
 
@@ -112,9 +172,12 @@ export default function BlockEditorSheet({
         >
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: theme.ink }]}>Edit Block</Text>
+              <Text style={[styles.title, { color: theme.ink }]}>
+                {isCreate ? 'New Custom Block' : 'Edit Block'}
+              </Text>
               <Text style={[styles.subtitle, { color: theme.inkSecondary }, TABULAR_NUMS]}>
-                {dayName} · {timeRange} · {formatDuration(block.durationMinutes)}
+                {dayName} · {timeRange}
+                {liveDuration > 0 ? ` · ${formatDuration(liveDuration)}` : ''}
               </Text>
             </View>
             <Pressable
@@ -138,6 +201,71 @@ export default function BlockEditorSheet({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            {errorMsg ? (
+              <View
+                style={[
+                  styles.errorBanner,
+                  {
+                    backgroundColor: theme.dangerSoft || 'rgba(220, 38, 38, 0.12)',
+                    borderColor: theme.danger || '#DC2626',
+                  },
+                ]}
+              >
+                <Ionicons name="alert-circle" size={16} color={theme.danger || '#DC2626'} />
+                <Text style={[styles.errorBannerText, { color: theme.danger || '#DC2626' }]}>
+                  {errorMsg}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Custom Start / End Time */}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={[styles.fieldLabel, { color: theme.ink }]}>Start Time</Text>
+                <TextInput
+                  value={startTime}
+                  onChangeText={(val) => {
+                    setStartTime(val);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  placeholder="09:00 or 9:30am"
+                  placeholderTextColor={theme.inkMuted}
+                  autoCapitalize="none"
+                  style={[
+                    styles.input,
+                    TABULAR_NUMS,
+                    {
+                      backgroundColor: theme.bg,
+                      borderColor: theme.borderStrong,
+                      color: theme.ink,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={[styles.fieldLabel, { color: theme.ink }]}>End Time</Text>
+                <TextInput
+                  value={endTime}
+                  onChangeText={(val) => {
+                    setEndTime(val);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  placeholder="10:30 or 11:15am"
+                  placeholderTextColor={theme.inkMuted}
+                  autoCapitalize="none"
+                  style={[
+                    styles.input,
+                    TABULAR_NUMS,
+                    {
+                      backgroundColor: theme.bg,
+                      borderColor: theme.borderStrong,
+                      color: theme.ink,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
             {/* Block Label */}
             <View style={styles.field}>
               <Text style={[styles.fieldLabel, { color: theme.ink }]}>Label</Text>
@@ -271,7 +399,7 @@ export default function BlockEditorSheet({
                     Flexible Slot
                   </Text>
                   <Text style={[styles.toggleDesc, { color: theme.inkSecondary }]}>
-                    Allow Gemma to rebalance this slot when plans shift
+                    Allow custom blocks or AI to reschedule this time
                   </Text>
                 </View>
                 <Switch
@@ -284,36 +412,29 @@ export default function BlockEditorSheet({
                   thumbColor="#FFFFFF"
                 />
               </View>
-
-              <View
-                style={[
-                  styles.toggleRow,
-                  { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
-                ]}
-              >
-                <View style={{ flex: 1, paddingRight: 12 }}>
-                  <Text style={[styles.toggleTitle, { color: theme.ink }]}>
-                    Kitchen Override
-                  </Text>
-                  <Text style={[styles.toggleDesc, { color: theme.inkSecondary }]}>
-                    Mark as kitchen duty override for weekend tracking
-                  </Text>
-                </View>
-                <Switch
-                  value={isKitchenOverride}
-                  onValueChange={(val) => {
-                    hapticSelection();
-                    setIsKitchenOverride(val);
-                  }}
-                  trackColor={{ false: theme.borderStrong, true: theme.kitchen }}
-                  thumbColor="#FFFFFF"
-                />
-              </View>
             </View>
 
             {/* Actions */}
             <View style={styles.actionRow}>
-              {typeof onStartFocus === 'function' ? (
+              {!isCreate && typeof onDelete === 'function' ? (
+                <Pressable
+                  onPress={handleDelete}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete block"
+                  style={({ pressed }) => [
+                    styles.secondaryBtn,
+                    {
+                      backgroundColor: theme.dangerSoft || 'rgba(220, 38, 38, 0.1)',
+                      borderColor: theme.danger || '#DC2626',
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                    },
+                  ]}
+                >
+                  <Ionicons name="trash-outline" size={16} color={theme.danger || '#DC2626'} />
+                </Pressable>
+              ) : null}
+
+              {!isCreate && typeof onStartFocus === 'function' ? (
                 <Pressable
                   onPress={handleFocus}
                   style={({ pressed }) => [
@@ -401,6 +522,21 @@ const styles = StyleSheet.create({
   },
   field: {
     gap: 8,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
   },
   fieldLabel: {
     fontSize: 14,

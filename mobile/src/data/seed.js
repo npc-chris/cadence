@@ -402,9 +402,57 @@ export function getCadenceDayOfWeek(now = new Date()) {
   return (now.getDay() + 6) % 7;
 }
 
-function parseTimeToMinutes(hhmm) {
+export function parseTimeToMinutes(hhmm) {
   const [hStr, mStr] = String(hhmm || '00:00').split(':');
   return Number(hStr) * 60 + Number(mStr || 0);
+}
+
+export function normalizeTimeHHMM(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (clean === '24:00' || clean === '12:00 am' || clean === '12am' || clean === 'midnight') {
+    return '24:00';
+  }
+  const m = clean.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = parseInt(m[1], 10);
+  const min = parseInt(m[2] || '0', 10);
+  const mer = m[3];
+  if (Number.isNaN(h) || Number.isNaN(min) || min < 0 || min > 59) return null;
+  if (mer === 'pm' && h < 12) h += 12;
+  if (mer === 'am' && h === 12) h = 0;
+  if (h < 0 || h > 24 || (h === 24 && min > 0)) return null;
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+/**
+ * Returns the first fixed (non-Open, non-flexible) block on `dayOfWeek` that
+ * overlaps `[startTime, endTime)`, or `null` if the window is free/flexible.
+ */
+export function findFixedBlockConflict({
+  blocks = [],
+  dayOfWeek,
+  startTime,
+  endTime,
+  excludeBlockId = null,
+}) {
+  const startMin = parseTimeToMinutes(startTime);
+  const endMin = parseTimeToMinutes(endTime);
+  if (!Number.isFinite(startMin) || !Number.isFinite(endMin) || endMin <= startMin) {
+    return null;
+  }
+  for (const b of blocks) {
+    if (!b || b.dayOfWeek !== dayOfWeek) continue;
+    if (excludeBlockId !== null && b.id === excludeBlockId) continue;
+    const isOpen = String(b.label || '').trim().toLowerCase() === 'open' && b.categorySlug === 'personal';
+    if (isOpen || b.isFlexible) continue;
+    const bStart = parseTimeToMinutes(b.startTime);
+    const bEnd = parseTimeToMinutes(b.endTime);
+    if (startMin < bEnd && bStart < endMin) {
+      return b;
+    }
+  }
+  return null;
 }
 
 /**
@@ -417,7 +465,7 @@ export function getCurrentBlockInfo(blocks = [], now = new Date()) {
 
   const todayBlocks = blocks
     .filter((b) => b.dayOfWeek === dayOfWeek)
-    .sort((a, b) => a.slotIndex - b.slotIndex);
+    .sort((a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime));
 
   let currentBlock = null;
   let nextBlock = null;

@@ -12,8 +12,11 @@ import {
   createBuiltinPresets,
   createDefaultBlocks,
   createStarterTasks,
+  findFixedBlockConflict,
   getCategoryBySlug,
   getCurrentBlockInfo,
+  normalizeTimeHHMM,
+  parseTimeToMinutes,
 } from '../src/data/seed.js';
 
 import {
@@ -504,6 +507,105 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(typeof rows[0][0], 'boolean');
 });
 
+// ---------------------------------------------------------------------------
+// 7. Custom Block Timing, Fixed-Block Conflict Detection & Exact Importer
+// ---------------------------------------------------------------------------
+
+test('normalizeTimeHHMM parses 12h, 24h, and compact time strings', () => {
+  assert.equal(normalizeTimeHHMM('7:30am'), '07:30');
+  assert.equal(normalizeTimeHHMM('1:45 pm'), '13:45');
+  assert.equal(normalizeTimeHHMM('12:00am'), '00:00');
+  assert.equal(normalizeTimeHHMM('12:15pm'), '12:15');
+  assert.equal(normalizeTimeHHMM('09:05'), '09:05');
+  assert.equal(normalizeTimeHHMM('9am'), '09:00');
+  assert.equal(normalizeTimeHHMM('invalid'), null);
+  assert.equal(parseTimeToMinutes('07:30'), 450);
+});
+
+test('findFixedBlockConflict blocks overlap with fixed slots and allows Open or flexible slots', () => {
+  const blocks = [
+    {
+      id: 'b-fixed',
+      dayOfWeek: 0,
+      startTime: '09:00',
+      endTime: '12:00',
+      label: 'Algorithms Lecture',
+      categorySlug: 'study',
+      isFlexible: false,
+    },
+    {
+      id: 'b-open',
+      dayOfWeek: 0,
+      startTime: '12:00',
+      endTime: '13:00',
+      label: 'Open',
+      categorySlug: 'personal',
+      isFlexible: true,
+    },
+    {
+      id: 'b-flex',
+      dayOfWeek: 0,
+      startTime: '14:00',
+      endTime: '16:00',
+      label: 'Deep Work',
+      categorySlug: 'work',
+      isFlexible: true,
+    },
+  ];
+
+  // Overlaps fixed block 09:00-12:00 -> conflict
+  const conflict = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '10:30',
+    endTime: '11:30',
+  });
+  assert.ok(conflict);
+  assert.equal(conflict.id, 'b-fixed');
+  assert.equal(conflict.label, 'Algorithms Lecture');
+
+  // Excluding the same block when editing it -> no conflict
+  const selfEdit = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '09:00',
+    endTime: '11:30',
+    excludeBlockId: 'b-fixed',
+  });
+  assert.equal(selfEdit, null);
+
+  // Overlapping Open or flexible block -> no conflict
+  const overOpenAndFlex = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '12:15',
+    endTime: '15:00',
+  });
+  assert.equal(overOpenAndFlex, null);
+});
+
+test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text rows', () => {
+  const csv = [
+    'Time,Mon,Tue',
+    '7:30am - 8:45am,Morning Run & Stretch,',
+    '10:15 - 11:45,Compilers Lab,',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].dayOfWeek, 0);
+  assert.equal(changes[0].startTime, '07:30');
+  assert.equal(changes[0].endTime, '08:45');
+  assert.equal(changes[0].durationMinutes, 75);
+  assert.equal(changes[0].newLabel, 'Morning Run & Stretch');
+
+  assert.equal(changes[1].dayOfWeek, 0);
+  assert.equal(changes[1].startTime, '10:15');
+  assert.equal(changes[1].endTime, '11:45');
+  assert.equal(changes[1].durationMinutes, 90);
+  assert.equal(changes[1].newLabel, 'Compilers Lab');
+});
+
 test('processVoiceCommand seamlessly falls back offline when Google AI Studio errors', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({
@@ -601,6 +703,105 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(rows.length, size);
   assert.equal(rows[0].length, size);
   assert.equal(typeof rows[0][0], 'boolean');
+});
+
+// ---------------------------------------------------------------------------
+// 7. Custom Block Timing, Fixed-Block Conflict Detection & Exact Importer
+// ---------------------------------------------------------------------------
+
+test('normalizeTimeHHMM parses 12h, 24h, and compact time strings', () => {
+  assert.equal(normalizeTimeHHMM('7:30am'), '07:30');
+  assert.equal(normalizeTimeHHMM('1:45 pm'), '13:45');
+  assert.equal(normalizeTimeHHMM('12:00am'), '00:00');
+  assert.equal(normalizeTimeHHMM('12:15pm'), '12:15');
+  assert.equal(normalizeTimeHHMM('09:05'), '09:05');
+  assert.equal(normalizeTimeHHMM('9am'), '09:00');
+  assert.equal(normalizeTimeHHMM('invalid'), null);
+  assert.equal(parseTimeToMinutes('07:30'), 450);
+});
+
+test('findFixedBlockConflict blocks overlap with fixed slots and allows Open or flexible slots', () => {
+  const blocks = [
+    {
+      id: 'b-fixed',
+      dayOfWeek: 0,
+      startTime: '09:00',
+      endTime: '12:00',
+      label: 'Algorithms Lecture',
+      categorySlug: 'study',
+      isFlexible: false,
+    },
+    {
+      id: 'b-open',
+      dayOfWeek: 0,
+      startTime: '12:00',
+      endTime: '13:00',
+      label: 'Open',
+      categorySlug: 'personal',
+      isFlexible: true,
+    },
+    {
+      id: 'b-flex',
+      dayOfWeek: 0,
+      startTime: '14:00',
+      endTime: '16:00',
+      label: 'Deep Work',
+      categorySlug: 'work',
+      isFlexible: true,
+    },
+  ];
+
+  // Overlaps fixed block 09:00-12:00 -> conflict
+  const conflict = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '10:30',
+    endTime: '11:30',
+  });
+  assert.ok(conflict);
+  assert.equal(conflict.id, 'b-fixed');
+  assert.equal(conflict.label, 'Algorithms Lecture');
+
+  // Excluding the same block when editing it -> no conflict
+  const selfEdit = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '09:00',
+    endTime: '11:30',
+    excludeBlockId: 'b-fixed',
+  });
+  assert.equal(selfEdit, null);
+
+  // Overlapping Open or flexible block -> no conflict
+  const overOpenAndFlex = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '12:15',
+    endTime: '15:00',
+  });
+  assert.equal(overOpenAndFlex, null);
+});
+
+test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text rows', () => {
+  const csv = [
+    'Time,Mon,Tue',
+    '7:30am - 8:45am,Morning Run & Stretch,',
+    '10:15 - 11:45,Compilers Lab,',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].dayOfWeek, 0);
+  assert.equal(changes[0].startTime, '07:30');
+  assert.equal(changes[0].endTime, '08:45');
+  assert.equal(changes[0].durationMinutes, 75);
+  assert.equal(changes[0].newLabel, 'Morning Run & Stretch');
+
+  assert.equal(changes[1].dayOfWeek, 0);
+  assert.equal(changes[1].startTime, '10:15');
+  assert.equal(changes[1].endTime, '11:45');
+  assert.equal(changes[1].durationMinutes, 90);
+  assert.equal(changes[1].newLabel, 'Compilers Lab');
 });
 
 test('transcribeAudioWithAIStudio posts inlineData to gemini-3.8-flash and returns clean transcript', async () => {
@@ -720,6 +921,105 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(typeof rows[0][0], 'boolean');
 });
 
+// ---------------------------------------------------------------------------
+// 7. Custom Block Timing, Fixed-Block Conflict Detection & Exact Importer
+// ---------------------------------------------------------------------------
+
+test('normalizeTimeHHMM parses 12h, 24h, and compact time strings', () => {
+  assert.equal(normalizeTimeHHMM('7:30am'), '07:30');
+  assert.equal(normalizeTimeHHMM('1:45 pm'), '13:45');
+  assert.equal(normalizeTimeHHMM('12:00am'), '00:00');
+  assert.equal(normalizeTimeHHMM('12:15pm'), '12:15');
+  assert.equal(normalizeTimeHHMM('09:05'), '09:05');
+  assert.equal(normalizeTimeHHMM('9am'), '09:00');
+  assert.equal(normalizeTimeHHMM('invalid'), null);
+  assert.equal(parseTimeToMinutes('07:30'), 450);
+});
+
+test('findFixedBlockConflict blocks overlap with fixed slots and allows Open or flexible slots', () => {
+  const blocks = [
+    {
+      id: 'b-fixed',
+      dayOfWeek: 0,
+      startTime: '09:00',
+      endTime: '12:00',
+      label: 'Algorithms Lecture',
+      categorySlug: 'study',
+      isFlexible: false,
+    },
+    {
+      id: 'b-open',
+      dayOfWeek: 0,
+      startTime: '12:00',
+      endTime: '13:00',
+      label: 'Open',
+      categorySlug: 'personal',
+      isFlexible: true,
+    },
+    {
+      id: 'b-flex',
+      dayOfWeek: 0,
+      startTime: '14:00',
+      endTime: '16:00',
+      label: 'Deep Work',
+      categorySlug: 'work',
+      isFlexible: true,
+    },
+  ];
+
+  // Overlaps fixed block 09:00-12:00 -> conflict
+  const conflict = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '10:30',
+    endTime: '11:30',
+  });
+  assert.ok(conflict);
+  assert.equal(conflict.id, 'b-fixed');
+  assert.equal(conflict.label, 'Algorithms Lecture');
+
+  // Excluding the same block when editing it -> no conflict
+  const selfEdit = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '09:00',
+    endTime: '11:30',
+    excludeBlockId: 'b-fixed',
+  });
+  assert.equal(selfEdit, null);
+
+  // Overlapping Open or flexible block -> no conflict
+  const overOpenAndFlex = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '12:15',
+    endTime: '15:00',
+  });
+  assert.equal(overOpenAndFlex, null);
+});
+
+test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text rows', () => {
+  const csv = [
+    'Time,Mon,Tue',
+    '7:30am - 8:45am,Morning Run & Stretch,',
+    '10:15 - 11:45,Compilers Lab,',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].dayOfWeek, 0);
+  assert.equal(changes[0].startTime, '07:30');
+  assert.equal(changes[0].endTime, '08:45');
+  assert.equal(changes[0].durationMinutes, 75);
+  assert.equal(changes[0].newLabel, 'Morning Run & Stretch');
+
+  assert.equal(changes[1].dayOfWeek, 0);
+  assert.equal(changes[1].startTime, '10:15');
+  assert.equal(changes[1].endTime, '11:45');
+  assert.equal(changes[1].durationMinutes, 90);
+  assert.equal(changes[1].newLabel, 'Compilers Lab');
+});
+
 test('testGoogleAIStudioKey pings selected Gemma model with maxOutputTokens=16', async () => {
   const originalFetch = globalThis.fetch;
   let capturedBody = null;
@@ -813,6 +1113,105 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(rows.length, size);
   assert.equal(rows[0].length, size);
   assert.equal(typeof rows[0][0], 'boolean');
+});
+
+// ---------------------------------------------------------------------------
+// 7. Custom Block Timing, Fixed-Block Conflict Detection & Exact Importer
+// ---------------------------------------------------------------------------
+
+test('normalizeTimeHHMM parses 12h, 24h, and compact time strings', () => {
+  assert.equal(normalizeTimeHHMM('7:30am'), '07:30');
+  assert.equal(normalizeTimeHHMM('1:45 pm'), '13:45');
+  assert.equal(normalizeTimeHHMM('12:00am'), '00:00');
+  assert.equal(normalizeTimeHHMM('12:15pm'), '12:15');
+  assert.equal(normalizeTimeHHMM('09:05'), '09:05');
+  assert.equal(normalizeTimeHHMM('9am'), '09:00');
+  assert.equal(normalizeTimeHHMM('invalid'), null);
+  assert.equal(parseTimeToMinutes('07:30'), 450);
+});
+
+test('findFixedBlockConflict blocks overlap with fixed slots and allows Open or flexible slots', () => {
+  const blocks = [
+    {
+      id: 'b-fixed',
+      dayOfWeek: 0,
+      startTime: '09:00',
+      endTime: '12:00',
+      label: 'Algorithms Lecture',
+      categorySlug: 'study',
+      isFlexible: false,
+    },
+    {
+      id: 'b-open',
+      dayOfWeek: 0,
+      startTime: '12:00',
+      endTime: '13:00',
+      label: 'Open',
+      categorySlug: 'personal',
+      isFlexible: true,
+    },
+    {
+      id: 'b-flex',
+      dayOfWeek: 0,
+      startTime: '14:00',
+      endTime: '16:00',
+      label: 'Deep Work',
+      categorySlug: 'work',
+      isFlexible: true,
+    },
+  ];
+
+  // Overlaps fixed block 09:00-12:00 -> conflict
+  const conflict = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '10:30',
+    endTime: '11:30',
+  });
+  assert.ok(conflict);
+  assert.equal(conflict.id, 'b-fixed');
+  assert.equal(conflict.label, 'Algorithms Lecture');
+
+  // Excluding the same block when editing it -> no conflict
+  const selfEdit = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '09:00',
+    endTime: '11:30',
+    excludeBlockId: 'b-fixed',
+  });
+  assert.equal(selfEdit, null);
+
+  // Overlapping Open or flexible block -> no conflict
+  const overOpenAndFlex = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '12:15',
+    endTime: '15:00',
+  });
+  assert.equal(overOpenAndFlex, null);
+});
+
+test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text rows', () => {
+  const csv = [
+    'Time,Mon,Tue',
+    '7:30am - 8:45am,Morning Run & Stretch,',
+    '10:15 - 11:45,Compilers Lab,',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].dayOfWeek, 0);
+  assert.equal(changes[0].startTime, '07:30');
+  assert.equal(changes[0].endTime, '08:45');
+  assert.equal(changes[0].durationMinutes, 75);
+  assert.equal(changes[0].newLabel, 'Morning Run & Stretch');
+
+  assert.equal(changes[1].dayOfWeek, 0);
+  assert.equal(changes[1].startTime, '10:15');
+  assert.equal(changes[1].endTime, '11:45');
+  assert.equal(changes[1].durationMinutes, 90);
+  assert.equal(changes[1].newLabel, 'Compilers Lab');
 });
 
 test('extractJsonObject handles raw JSON, markdown fences, and surrounding prose', () => {
@@ -962,6 +1361,105 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(rows.length, size);
   assert.equal(rows[0].length, size);
   assert.equal(typeof rows[0][0], 'boolean');
+});
+
+// ---------------------------------------------------------------------------
+// 7. Custom Block Timing, Fixed-Block Conflict Detection & Exact Importer
+// ---------------------------------------------------------------------------
+
+test('normalizeTimeHHMM parses 12h, 24h, and compact time strings', () => {
+  assert.equal(normalizeTimeHHMM('7:30am'), '07:30');
+  assert.equal(normalizeTimeHHMM('1:45 pm'), '13:45');
+  assert.equal(normalizeTimeHHMM('12:00am'), '00:00');
+  assert.equal(normalizeTimeHHMM('12:15pm'), '12:15');
+  assert.equal(normalizeTimeHHMM('09:05'), '09:05');
+  assert.equal(normalizeTimeHHMM('9am'), '09:00');
+  assert.equal(normalizeTimeHHMM('invalid'), null);
+  assert.equal(parseTimeToMinutes('07:30'), 450);
+});
+
+test('findFixedBlockConflict blocks overlap with fixed slots and allows Open or flexible slots', () => {
+  const blocks = [
+    {
+      id: 'b-fixed',
+      dayOfWeek: 0,
+      startTime: '09:00',
+      endTime: '12:00',
+      label: 'Algorithms Lecture',
+      categorySlug: 'study',
+      isFlexible: false,
+    },
+    {
+      id: 'b-open',
+      dayOfWeek: 0,
+      startTime: '12:00',
+      endTime: '13:00',
+      label: 'Open',
+      categorySlug: 'personal',
+      isFlexible: true,
+    },
+    {
+      id: 'b-flex',
+      dayOfWeek: 0,
+      startTime: '14:00',
+      endTime: '16:00',
+      label: 'Deep Work',
+      categorySlug: 'work',
+      isFlexible: true,
+    },
+  ];
+
+  // Overlaps fixed block 09:00-12:00 -> conflict
+  const conflict = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '10:30',
+    endTime: '11:30',
+  });
+  assert.ok(conflict);
+  assert.equal(conflict.id, 'b-fixed');
+  assert.equal(conflict.label, 'Algorithms Lecture');
+
+  // Excluding the same block when editing it -> no conflict
+  const selfEdit = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '09:00',
+    endTime: '11:30',
+    excludeBlockId: 'b-fixed',
+  });
+  assert.equal(selfEdit, null);
+
+  // Overlapping Open or flexible block -> no conflict
+  const overOpenAndFlex = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '12:15',
+    endTime: '15:00',
+  });
+  assert.equal(overOpenAndFlex, null);
+});
+
+test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text rows', () => {
+  const csv = [
+    'Time,Mon,Tue',
+    '7:30am - 8:45am,Morning Run & Stretch,',
+    '10:15 - 11:45,Compilers Lab,',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].dayOfWeek, 0);
+  assert.equal(changes[0].startTime, '07:30');
+  assert.equal(changes[0].endTime, '08:45');
+  assert.equal(changes[0].durationMinutes, 75);
+  assert.equal(changes[0].newLabel, 'Morning Run & Stretch');
+
+  assert.equal(changes[1].dayOfWeek, 0);
+  assert.equal(changes[1].startTime, '10:15');
+  assert.equal(changes[1].endTime, '11:45');
+  assert.equal(changes[1].durationMinutes, 90);
+  assert.equal(changes[1].newLabel, 'Compilers Lab');
 });
 
 // ---------------------------------------------------------------------------
@@ -1136,6 +1634,105 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(typeof rows[0][0], 'boolean');
 });
 
+// ---------------------------------------------------------------------------
+// 7. Custom Block Timing, Fixed-Block Conflict Detection & Exact Importer
+// ---------------------------------------------------------------------------
+
+test('normalizeTimeHHMM parses 12h, 24h, and compact time strings', () => {
+  assert.equal(normalizeTimeHHMM('7:30am'), '07:30');
+  assert.equal(normalizeTimeHHMM('1:45 pm'), '13:45');
+  assert.equal(normalizeTimeHHMM('12:00am'), '00:00');
+  assert.equal(normalizeTimeHHMM('12:15pm'), '12:15');
+  assert.equal(normalizeTimeHHMM('09:05'), '09:05');
+  assert.equal(normalizeTimeHHMM('9am'), '09:00');
+  assert.equal(normalizeTimeHHMM('invalid'), null);
+  assert.equal(parseTimeToMinutes('07:30'), 450);
+});
+
+test('findFixedBlockConflict blocks overlap with fixed slots and allows Open or flexible slots', () => {
+  const blocks = [
+    {
+      id: 'b-fixed',
+      dayOfWeek: 0,
+      startTime: '09:00',
+      endTime: '12:00',
+      label: 'Algorithms Lecture',
+      categorySlug: 'study',
+      isFlexible: false,
+    },
+    {
+      id: 'b-open',
+      dayOfWeek: 0,
+      startTime: '12:00',
+      endTime: '13:00',
+      label: 'Open',
+      categorySlug: 'personal',
+      isFlexible: true,
+    },
+    {
+      id: 'b-flex',
+      dayOfWeek: 0,
+      startTime: '14:00',
+      endTime: '16:00',
+      label: 'Deep Work',
+      categorySlug: 'work',
+      isFlexible: true,
+    },
+  ];
+
+  // Overlaps fixed block 09:00-12:00 -> conflict
+  const conflict = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '10:30',
+    endTime: '11:30',
+  });
+  assert.ok(conflict);
+  assert.equal(conflict.id, 'b-fixed');
+  assert.equal(conflict.label, 'Algorithms Lecture');
+
+  // Excluding the same block when editing it -> no conflict
+  const selfEdit = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '09:00',
+    endTime: '11:30',
+    excludeBlockId: 'b-fixed',
+  });
+  assert.equal(selfEdit, null);
+
+  // Overlapping Open or flexible block -> no conflict
+  const overOpenAndFlex = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '12:15',
+    endTime: '15:00',
+  });
+  assert.equal(overOpenAndFlex, null);
+});
+
+test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text rows', () => {
+  const csv = [
+    'Time,Mon,Tue',
+    '7:30am - 8:45am,Morning Run & Stretch,',
+    '10:15 - 11:45,Compilers Lab,',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].dayOfWeek, 0);
+  assert.equal(changes[0].startTime, '07:30');
+  assert.equal(changes[0].endTime, '08:45');
+  assert.equal(changes[0].durationMinutes, 75);
+  assert.equal(changes[0].newLabel, 'Morning Run & Stretch');
+
+  assert.equal(changes[1].dayOfWeek, 0);
+  assert.equal(changes[1].startTime, '10:15');
+  assert.equal(changes[1].endTime, '11:45');
+  assert.equal(changes[1].durationMinutes, 90);
+  assert.equal(changes[1].newLabel, 'Compilers Lab');
+});
+
 test('importTimetableFromDocument uses Gemma 4 for CSV when useGemma+apiKey are set, and falls back offline otherwise', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
@@ -1278,4 +1875,103 @@ test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
   assert.equal(rows.length, size);
   assert.equal(rows[0].length, size);
   assert.equal(typeof rows[0][0], 'boolean');
+});
+
+// ---------------------------------------------------------------------------
+// 7. Custom Block Timing, Fixed-Block Conflict Detection & Exact Importer
+// ---------------------------------------------------------------------------
+
+test('normalizeTimeHHMM parses 12h, 24h, and compact time strings', () => {
+  assert.equal(normalizeTimeHHMM('7:30am'), '07:30');
+  assert.equal(normalizeTimeHHMM('1:45 pm'), '13:45');
+  assert.equal(normalizeTimeHHMM('12:00am'), '00:00');
+  assert.equal(normalizeTimeHHMM('12:15pm'), '12:15');
+  assert.equal(normalizeTimeHHMM('09:05'), '09:05');
+  assert.equal(normalizeTimeHHMM('9am'), '09:00');
+  assert.equal(normalizeTimeHHMM('invalid'), null);
+  assert.equal(parseTimeToMinutes('07:30'), 450);
+});
+
+test('findFixedBlockConflict blocks overlap with fixed slots and allows Open or flexible slots', () => {
+  const blocks = [
+    {
+      id: 'b-fixed',
+      dayOfWeek: 0,
+      startTime: '09:00',
+      endTime: '12:00',
+      label: 'Algorithms Lecture',
+      categorySlug: 'study',
+      isFlexible: false,
+    },
+    {
+      id: 'b-open',
+      dayOfWeek: 0,
+      startTime: '12:00',
+      endTime: '13:00',
+      label: 'Open',
+      categorySlug: 'personal',
+      isFlexible: true,
+    },
+    {
+      id: 'b-flex',
+      dayOfWeek: 0,
+      startTime: '14:00',
+      endTime: '16:00',
+      label: 'Deep Work',
+      categorySlug: 'work',
+      isFlexible: true,
+    },
+  ];
+
+  // Overlaps fixed block 09:00-12:00 -> conflict
+  const conflict = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '10:30',
+    endTime: '11:30',
+  });
+  assert.ok(conflict);
+  assert.equal(conflict.id, 'b-fixed');
+  assert.equal(conflict.label, 'Algorithms Lecture');
+
+  // Excluding the same block when editing it -> no conflict
+  const selfEdit = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '09:00',
+    endTime: '11:30',
+    excludeBlockId: 'b-fixed',
+  });
+  assert.equal(selfEdit, null);
+
+  // Overlapping Open or flexible block -> no conflict
+  const overOpenAndFlex = findFixedBlockConflict({
+    blocks,
+    dayOfWeek: 0,
+    startTime: '12:15',
+    endTime: '15:00',
+  });
+  assert.equal(overOpenAndFlex, null);
+});
+
+test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text rows', () => {
+  const csv = [
+    'Time,Mon,Tue',
+    '7:30am - 8:45am,Morning Run & Stretch,',
+    '10:15 - 11:45,Compilers Lab,',
+  ].join('\n');
+
+  const changes = parseOfflineTimetableText(csv);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0].dayOfWeek, 0);
+  assert.equal(changes[0].startTime, '07:30');
+  assert.equal(changes[0].endTime, '08:45');
+  assert.equal(changes[0].durationMinutes, 75);
+  assert.equal(changes[0].newLabel, 'Morning Run & Stretch');
+
+  assert.equal(changes[1].dayOfWeek, 0);
+  assert.equal(changes[1].startTime, '10:15');
+  assert.equal(changes[1].endTime, '11:45');
+  assert.equal(changes[1].durationMinutes, 90);
+  assert.equal(changes[1].newLabel, 'Compilers Lab');
 });

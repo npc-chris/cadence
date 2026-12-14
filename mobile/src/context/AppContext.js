@@ -22,8 +22,11 @@ import {
   createCategoryRecord,
   createDefaultBlocks,
   createStarterTasks,
+  findFixedBlockConflict,
   getCurrentBlockInfo,
   getTodayDateKey,
+  normalizeTimeHHMM,
+  parseTimeToMinutes,
   slugifyCategory,
 } from '../data/seed';
 import {
@@ -162,7 +165,7 @@ export function AppProvider({ children }) {
         if (cancelled) return;
 
         const hydratedBlocks =
-          Array.isArray(stored.blocks) && stored.blocks.length === 84
+          Array.isArray(stored.blocks) && stored.blocks.length > 0
             ? stored.blocks
             : createDefaultBlocks();
         const hydratedTasks = Array.isArray(stored.tasks)
@@ -373,15 +376,152 @@ export function AppProvider({ children }) {
   }, []);
 
   // ---------------------------------------------------------------------------
-  // Timetable Actions
+  // Timetable Actions (supports custom time ranges & fixed-block conflict checks)
   // ---------------------------------------------------------------------------
+  const addCustomBlock = useCallback(
+    ({ dayOfWeek, startTime, endTime, label, categorySlug = 'personal', notes = '', isFlexible = false }) => {
+      const normStart = normalizeTimeHHMM(startTime);
+      const normEnd = normalizeTimeHHMM(endTime);
+      if (!normStart || !normEnd) {
+        return { ok: false, error: 'Enter valid start and end times (e.g. 09:00 and 10:30).' };
+      }
+      const startMin = parseTimeToMinutes(normStart);
+      const endMin = parseTimeToMinutes(normEnd);
+      if (endMin <= startMin) {
+        return { ok: false, error: 'End time must be after start time.' };
+      }
+
+      const current = stateRef.current.blocks;
+      const conflict = findFixedBlockConflict({
+        blocks: current,
+        dayOfWeek,
+        startTime: normStart,
+        endTime: normEnd,
+      });
+      if (conflict) {
+        return {
+          ok: false,
+          error: `That time is already reserved for "${conflict.label}" (${conflict.startTime}–${conflict.endTime}).`,
+        };
+      }
+
+      const cleanLabel = String(label || '').trim() || 'Focus Block';
+      const catSlug =
+        categorySlug && categorySlug !== 'personal'
+          ? slugifyCategory(categorySlug)
+          : slugifyCategory(cleanLabel);
+      ensureCategoriesFromItems([{ newCategorySlug: catSlug, newCategoryName: cleanLabel }]);
+
+      const newBlock = {
+        id: makeId('blk'),
+        dayOfWeek,
+        slotIndex: null,
+        startTime: normStart,
+        endTime: normEnd,
+        durationMinutes: endMin - startMin,
+        label: cleanLabel,
+        categorySlug: catSlug,
+        notes: String(notes || '').trim(),
+        isFlexible: Boolean(isFlexible),
+        isKitchenOverride: false,
+      };
+
+      // Remove any Open or overlapping flexible blocks on the same day, then insert & sort
+      const filtered = current.filter((b) => {
+        if (b.dayOfWeek !== dayOfWeek) return true;
+        const bStart = parseTimeToMinutes(b.startTime);
+        const bEnd = parseTimeToMinutes(b.endTime);
+        const overlaps = startMin < bEnd && bStart < endMin;
+        return !overlaps;
+      });
+
+      const nextBlocks = [...filtered, newBlock].sort(
+        (a, b) =>
+          a.dayOfWeek - b.dayOfWeek ||
+          parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
+      );
+      commitBlocksWithUndo(nextBlocks, null);
+      return { ok: true, block: newBlock };
+    },
+    [commitBlocksWithUndo, ensureCategoriesFromItems]
+  );
+
   const updateBlock = useCallback(
     (id, patch) => {
       const current = stateRef.current.blocks;
-      const nextBlocks = current.map((blk) =>
-        blk.id === id ? { ...blk, ...patch, id: blk.id } : blk
-      );
+      const target = current.find((b) => b.id === id);
+      if (!target) return { ok: false, error: 'Block not found.' };
+
+      const nextStart = patch.startTime !== undefined ? normalizeTimeHHMM(patch.startTime) : target.startTime;
+      const nextEnd = patch.endTime !== undefined ? normalizeTimeHHMM(patch.endTime) : target.endTime;
+      if (!nextStart || !nextEnd) {
+        return { ok: false, error: 'Enter valid start and end times (e.g. 09:00 and 10:30).' };
+      }
+      const startMin = parseTimeToMinutes(nextStart);
+      const endMin = parseTimeToMinutes(nextEnd);
+      if (endMin <= startMin) {
+        return { ok: false, error: 'End time must be after start time.' };
+      }
+
+      const timesChanged = nextStart !== target.startTime || nextEnd !== target.endTime;
+      if (timesChanged) {
+        const conflict = findFixedBlockConflict({
+          blocks: current,
+          dayOfWeek: target.dayOfWeek,
+          startTime: nextStart,
+          endTime: nextEnd,
+          excludeBlockId: id,
+        });
+        if (conflict) {
+          return {
+            ok: false,
+            error: `That time is already reserved for "${conflict.label}" (${conflict.startTime}–${conflict.endTime}).`,
+          };
+        }
+      }
+
+      if (patch.categorySlug || patch.label) {
+        ensureCategoriesFromItems([{ ...patch, newLabel: patch.label }]);
+      }
+
+      const updated = {
+        ...target,
+        ...patch,
+        id: target.id,
+        startTime: nextStart,
+        endTime: nextEnd,
+        durationMinutes: endMin - startMin,
+      };
+
+      const nextBlocks = current
+        .filter((b) => {
+          if (b.id === id) return true;
+          if (!timesChanged || b.dayOfWeek !== target.dayOfWeek) return true;
+          const bStart = parseTimeToMinutes(b.startTime);
+          const bEnd = parseTimeToMinutes(b.endTime);
+          return !(startMin < bEnd && bStart < endMin);
+        })
+        .map((b) => (b.id === id ? updated : b))
+        .sort(
+          (a, b) =>
+            a.dayOfWeek - b.dayOfWeek ||
+            parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
+        );
+
       commitBlocksWithUndo(nextBlocks, null);
+      return { ok: true, block: updated };
+    },
+    [commitBlocksWithUndo, ensureCategoriesFromItems]
+  );
+
+  const deleteBlock = useCallback(
+    (id) => {
+      const current = stateRef.current.blocks;
+      const target = current.find((b) => b.id === id);
+      if (!target) return false;
+      const nextBlocks = current.filter((b) => b.id !== id);
+      commitBlocksWithUndo(nextBlocks, null);
+      return true;
     },
     [commitBlocksWithUndo]
   );
@@ -424,30 +564,72 @@ export function AppProvider({ children }) {
     (changes = [], reason = '') => {
       if (!Array.isArray(changes) || changes.length === 0) return 0;
       ensureCategoriesFromItems(changes);
-      const byCoord = new Map(
-        changes.map((c) => [`${c.dayOfWeek}-${c.slotIndex}`, c])
-      );
+
+      let working = [...stateRef.current.blocks];
       let appliedCount = 0;
-      const nextBlocks = stateRef.current.blocks.map((blk) => {
-        const ch = byCoord.get(`${blk.dayOfWeek}-${blk.slotIndex}`);
-        if (!ch) return blk;
-        appliedCount += 1;
-        return {
-          ...blk,
-          label: ch.newLabel || blk.label,
-          categorySlug: ch.newCategorySlug || blk.categorySlug,
-          notes:
-            ch.notes !== undefined
-              ? ch.notes
-              : reason || blk.notes,
-          isKitchenOverride:
-            typeof ch.isKitchenOverride === 'boolean'
-              ? ch.isKitchenOverride
-              : ch.newCategorySlug === 'kitchen',
-        };
-      });
+
+      for (const ch of changes) {
+        if (!ch || typeof ch.dayOfWeek !== 'number') continue;
+        const hasCustomTimes = Boolean(ch.startTime && ch.endTime);
+
+        if (hasCustomTimes) {
+          const normStart = normalizeTimeHHMM(ch.startTime);
+          const normEnd = normalizeTimeHHMM(ch.endTime);
+          if (!normStart || !normEnd) continue;
+          const startMin = parseTimeToMinutes(normStart);
+          const endMin = parseTimeToMinutes(normEnd);
+          if (endMin <= startMin) continue;
+
+          // Remove overlapped blocks on that day (Open placeholders or previous slots)
+          working = working.filter((b) => {
+            if (b.dayOfWeek !== ch.dayOfWeek) return true;
+            const bStart = parseTimeToMinutes(b.startTime);
+            const bEnd = parseTimeToMinutes(b.endTime);
+            return !(startMin < bEnd && bStart < endMin);
+          });
+
+          working.push({
+            id: makeId('blk'),
+            dayOfWeek: ch.dayOfWeek,
+            slotIndex: typeof ch.slotIndex === 'number' ? ch.slotIndex : null,
+            startTime: normStart,
+            endTime: normEnd,
+            durationMinutes: endMin - startMin,
+            label: ch.newLabel || 'Block',
+            categorySlug: ch.newCategorySlug || 'personal',
+            notes: ch.notes !== undefined ? ch.notes : reason || '',
+            isFlexible:
+              typeof ch.isFlexible === 'boolean'
+                ? ch.isFlexible
+                : Boolean(stateRef.current.settings?.flexDays?.includes(ch.dayOfWeek)),
+            isKitchenOverride: false,
+          });
+          appliedCount += 1;
+        } else if (typeof ch.slotIndex === 'number') {
+          const idx = working.findIndex(
+            (b) => b.dayOfWeek === ch.dayOfWeek && b.slotIndex === ch.slotIndex
+          );
+          if (idx >= 0) {
+            const blk = working[idx];
+            working[idx] = {
+              ...blk,
+              label: ch.newLabel || blk.label,
+              categorySlug: ch.newCategorySlug || blk.categorySlug,
+              notes: ch.notes !== undefined ? ch.notes : reason || blk.notes,
+              isKitchenOverride: false,
+            };
+            appliedCount += 1;
+          }
+        }
+      }
+
       if (appliedCount > 0) {
-        commitBlocksWithUndo(nextBlocks, null);
+        working.sort(
+          (a, b) =>
+            a.dayOfWeek - b.dayOfWeek ||
+            parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
+        );
+        commitBlocksWithUndo(working, null);
       }
       return appliedCount;
     },
@@ -1161,7 +1343,9 @@ export function AppProvider({ children }) {
       setActiveTab,
 
       // Timetable actions
+      addCustomBlock,
       updateBlock,
+      deleteBlock,
       swapBlocks,
       applyBlockChanges,
       undoBlockChanges,
@@ -1236,7 +1420,9 @@ export function AppProvider({ children }) {
       ensureCategory,
       setFlexDays,
       toggleFlexDay,
+      addCustomBlock,
       updateBlock,
+      deleteBlock,
       swapBlocks,
       applyBlockChanges,
       undoBlockChanges,

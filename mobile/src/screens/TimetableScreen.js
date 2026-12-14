@@ -10,6 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { useApp } from '../context/AppContext';
+import { parseTimeToMinutes } from '../data/seed';
 import BlockEditorSheet from '../components/BlockEditorSheet';
 import {
   DAYS_SHORT,
@@ -44,7 +45,9 @@ export default function TimetableScreen({
     settings,
     canUndo,
     currentBlockInfo,
+    addCustomBlock,
     updateBlock,
+    deleteBlock,
     undoBlockChanges,
     toggleFlexDay,
     startTimer,
@@ -56,6 +59,7 @@ export default function TimetableScreen({
   const [selectedDay, setSelectedDay] = useState(todayIdx);
   const [viewMode, setViewMode] = useState('day'); // 'day' | 'week'
   const [editingBlock, setEditingBlock] = useState(null);
+  const [creatingBlock, setCreatingBlock] = useState(false);
   const [importing, setImporting] = useState(false);
 
   const isDark = theme.mode === 'dark';
@@ -83,28 +87,31 @@ export default function TimetableScreen({
   const dayBlocks = useMemo(() => {
     return (blocks || [])
       .filter((b) => b.dayOfWeek === selectedDay)
-      .sort((a, b) => a.slotIndex - b.slotIndex);
+      .sort((a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime));
   }, [blocks, selectedDay]);
 
-  // Unique slots for Week Matrix
+  // Unique time ranges for Week Matrix, sorted chronologically
   const matrixRows = useMemo(() => {
     const slotMap = new Map();
     (blocks || []).forEach((b) => {
-      if (!slotMap.has(b.slotIndex)) {
-        slotMap.set(b.slotIndex, {
-          slotIndex: b.slotIndex,
+      const key = `${b.startTime}-${b.endTime}`;
+      if (!slotMap.has(key)) {
+        slotMap.set(key, {
+          key,
           startTime: b.startTime,
           endTime: b.endTime,
         });
       }
     });
-    return Array.from(slotMap.values()).sort((a, b) => a.slotIndex - b.slotIndex);
+    return Array.from(slotMap.values()).sort(
+      (a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
+    );
   }, [blocks]);
 
   const blockLookup = useMemo(() => {
     const map = {};
     (blocks || []).forEach((b) => {
-      map[`${b.dayOfWeek}-${b.slotIndex}`] = b;
+      map[`${b.dayOfWeek}-${b.startTime}-${b.endTime}`] = b;
     });
     return map;
   }, [blocks]);
@@ -384,6 +391,28 @@ export default function TimetableScreen({
                 ]}
               >
                 {DAYS_SHORT[selectedDay]} Flex Day: {isSelectedFlexDay ? 'On' : 'Off'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                hapticLight();
+                setCreatingBlock(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Add custom block"
+              style={[
+                styles.flexTogglePill,
+                {
+                  backgroundColor: theme.primary,
+                  borderColor: theme.primary,
+                  marginLeft: 'auto',
+                },
+              ]}
+            >
+              <Ionicons name="add" size={14} color={theme.primaryInk} />
+              <Text style={[styles.flexToggleText, { color: theme.primaryInk }]}>
+                Block
               </Text>
             </Pressable>
           </View>
@@ -692,7 +721,7 @@ export default function TimetableScreen({
 
               {/* Time slot rows */}
               {matrixRows.map((row) => (
-                <View key={row.slotIndex} style={styles.matrixRow}>
+                <View key={row.key} style={styles.matrixRow}>
                   <View style={styles.matrixTimeCol}>
                     <Text
                       style={[styles.matrixTimeText, { color: theme.inkMuted }, TABULAR_NUMS]}
@@ -702,7 +731,7 @@ export default function TimetableScreen({
                   </View>
 
                   {DAYS_SHORT.map((_, dayIdx) => {
-                    const b = blockLookup[`${dayIdx}-${row.slotIndex}`];
+                    const b = blockLookup[`${dayIdx}-${row.key}`];
                     if (!b) {
                       return (
                         <View
@@ -753,12 +782,27 @@ export default function TimetableScreen({
       )}
 
       <BlockEditorSheet
-        visible={Boolean(editingBlock)}
+        visible={Boolean(editingBlock) || creatingBlock}
+        mode={creatingBlock ? 'create' : 'edit'}
+        dayOfWeek={selectedDay}
         block={editingBlock}
-        onClose={() => setEditingBlock(null)}
+        onClose={() => {
+          setEditingBlock(null);
+          setCreatingBlock(false);
+        }}
+        onCreate={(payload) => {
+          const res = addCustomBlock(payload);
+          if (res?.ok && onToast) onToast('Custom block added');
+          return res;
+        }}
         onSave={(id, patch) => {
-          updateBlock(id, patch);
-          if (onToast) onToast('Block updated');
+          const res = updateBlock(id, patch);
+          if (res?.ok && onToast) onToast('Block updated');
+          return res;
+        }}
+        onDelete={(id) => {
+          deleteBlock(id);
+          if (onToast) onToast('Block removed');
         }}
         onStartFocus={handleFocusBlock}
         theme={theme}

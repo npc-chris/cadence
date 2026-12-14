@@ -12,6 +12,8 @@ import {
   DAYS,
   SLOTS,
   formatCategoryDisplayName,
+  normalizeTimeHHMM,
+  parseTimeToMinutes,
   slugifyCategory,
 } from '../data/seed.js';
 import { AI_STUDIO_BASE_URL, extractJsonObject } from './gemmaStudio.js';
@@ -254,6 +256,80 @@ function parseTimeToSlotIndices(timeText) {
   return [];
 }
 
+function parseTimeRangeExact(timeText) {
+  const clean = String(timeText || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[–—]/g, '-');
+  if (!clean) return null;
+
+  const rangeMatch = clean.match(
+    /(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:-|to)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/
+  );
+  if (rangeMatch) {
+    const endMer = rangeMatch[2].match(/(am|pm)/)?.[1] || null;
+    let startStr = rangeMatch[1].trim();
+    if (endMer && !/(am|pm)/.test(startStr)) {
+      startStr = `${startStr}${endMer}`;
+    }
+    let startTime = normalizeTimeHHMM(startStr);
+    let endTime = normalizeTimeHHMM(rangeMatch[2]);
+    if (startTime && endTime) {
+      let startMin = parseTimeToMinutes(startTime);
+      let endMin = parseTimeToMinutes(endTime);
+      if (endMin === 0) {
+        endTime = '24:00';
+        endMin = 24 * 60;
+      }
+      if (endMin <= startMin && endMin <= 12 * 60) {
+        endMin += 12 * 60;
+        const eh = Math.floor(endMin / 60);
+        const em = endMin % 60;
+        endTime = `${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+      }
+      if (endMin > startMin) {
+        const startH = Math.floor(startMin / 60);
+        const matchingSlot = SLOTS.find(
+          (s) => s.startTime === startTime && s.endTime === endTime
+        );
+        return {
+          startTime,
+          endTime,
+          durationMinutes: endMin - startMin,
+          slotIndex: matchingSlot ? matchingSlot.slotIndex : hourToSlotIndex(startH),
+        };
+      }
+    }
+  }
+
+  const singleMatch = clean.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/);
+  if (singleMatch) {
+    let startTime = normalizeTimeHHMM(singleMatch[1]);
+    if (startTime) {
+      let startMin = parseTimeToMinutes(startTime);
+      if (startMin >= 60 && startMin <= 8 * 60 && !singleMatch[1].includes('am')) {
+        startMin += 12 * 60;
+        const sh = Math.floor(startMin / 60);
+        const sm = startMin % 60;
+        startTime = `${String(sh).padStart(2, '0')}:${String(sm).padStart(2, '0')}`;
+      }
+      const startH = Math.floor(startMin / 60);
+      const slotIdx = hourToSlotIndex(startH);
+      const endMin = Math.min(24 * 60, startMin + 60);
+      const eh = Math.floor(endMin / 60);
+      const em = endMin % 60;
+      return {
+        startTime,
+        endTime: `${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`,
+        durationMinutes: endMin - startMin,
+        slotIndex: slotIdx,
+      };
+    }
+  }
+
+  return null;
+}
+
 function isSkippableCell(label) {
   const lower = String(label || '').trim().toLowerCase();
   return !lower || lower === '-' || lower === '—' || lower === 'n/a' || lower === 'none' || lower === 'open';
@@ -261,6 +337,7 @@ function isSkippableCell(label) {
 
 /**
  * Deterministic offline parser for CSV, TSV, pipe-delimited tables, and day+time lines.
+ * Preserves exact custom startTime & endTime ranges.
  */
 export function parseOfflineTimetableText(text, currentBlocks = []) {
   const lines = String(text || '')
@@ -284,7 +361,6 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
 
     if (delimiter) {
       const cells = splitDelimitedRow(line, delimiter);
-      // Check if this row is a Mon..Sun header row
       const detectedCols = new Map();
       cells.forEach((cell, idx) => {
         const d = detectDayIndex(cell);
@@ -296,62 +372,74 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
       }
 
       if (headerDayColumns && cells.length >= 2) {
-        const slotIndices = parseTimeToSlotIndices(cells[0]);
-        if (slotIndices.length > 0) {
+        const parsedRange = parseTimeRangeExact(cells[0]);
+        if (parsedRange) {
           for (const [colIdx, dayOfWeek] of headerDayColumns.entries()) {
             const rawLabel = (cells[colIdx] || '').trim();
             if (isSkippableCell(rawLabel)) continue;
             const cat = inferCategorySlug(rawLabel);
-            for (const slotIndex of slotIndices) {
-              const key = `${dayOfWeek}-${slotIndex}`;
-              const cur = byKey.get(key);
-              changesByKey.set(key, {
-                dayOfWeek,
-                slotIndex,
-                currentLabel: cur?.label || 'Open',
-                newLabel: rawLabel,
-                newCategorySlug: cat,
-                notes: 'Imported from document',
-                isKitchenOverride: cat.includes('kitchen'),
-                reason: `Mapped from ${DAYS[dayOfWeek].short} ${SLOTS[slotIndex].display}`,
-              });
-            }
+            const cur =
+              typeof parsedRange.slotIndex === 'number'
+                ? byKey.get(`${dayOfWeek}-${parsedRange.slotIndex}`)
+                : null;
+            const key = `${dayOfWeek}-${parsedRange.startTime}-${parsedRange.endTime}`;
+            changesByKey.set(key, {
+              dayOfWeek,
+              slotIndex: parsedRange.slotIndex,
+              startTime: parsedRange.startTime,
+              endTime: parsedRange.endTime,
+              durationMinutes: parsedRange.durationMinutes,
+              currentLabel: cur?.label || 'Open',
+              newLabel: rawLabel,
+              newCategorySlug: cat,
+              newCategoryName: rawLabel,
+              notes: 'Imported from document',
+              isKitchenOverride: cat.includes('kitchen'),
+              reason: `Mapped ${DAYS[dayOfWeek].short} ${parsedRange.startTime}–${parsedRange.endTime}`,
+            });
           }
           continue;
         }
       }
     }
 
-    // Fallback: line-based format e.g. "Monday 9am: Study" or "Fri 2-4pm Kitchen Duty"
+    // Fallback: line-based format e.g. "Monday 7:30am-8:45am: Morning Run"
     const lineMatch = line.match(
-      /^(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b[,:\s]+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:\s*(?:-|to)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\s*[:|\-–—]?\s*(.+)$/i
+      /^(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b[,:\s]+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?(?:\s*(?:-|to)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\s*[:|,\-–—]?\s*(.+)$/i
     );
     if (lineMatch) {
       const dayOfWeek = detectDayIndex(lineMatch[1]);
-      const slotIndices = parseTimeToSlotIndices(lineMatch[2]);
+      const parsedRange = parseTimeRangeExact(lineMatch[2]);
       const rawLabel = lineMatch[3].trim();
-      if (dayOfWeek !== null && slotIndices.length > 0 && !isSkippableCell(rawLabel)) {
+      if (dayOfWeek !== null && parsedRange && !isSkippableCell(rawLabel)) {
         const cat = inferCategorySlug(rawLabel);
-        for (const slotIndex of slotIndices) {
-          const key = `${dayOfWeek}-${slotIndex}`;
-          const cur = byKey.get(key);
-          changesByKey.set(key, {
-            dayOfWeek,
-            slotIndex,
-            currentLabel: cur?.label || 'Open',
-            newLabel: rawLabel,
-            newCategorySlug: cat,
-            notes: 'Imported from document',
-            isKitchenOverride: cat.includes('kitchen'),
-            reason: `Parsed from ${DAYS[dayOfWeek].short} line`,
-          });
-        }
+        const cur =
+          typeof parsedRange.slotIndex === 'number'
+            ? byKey.get(`${dayOfWeek}-${parsedRange.slotIndex}`)
+            : null;
+        const key = `${dayOfWeek}-${parsedRange.startTime}-${parsedRange.endTime}`;
+        changesByKey.set(key, {
+          dayOfWeek,
+          slotIndex: parsedRange.slotIndex,
+          startTime: parsedRange.startTime,
+          endTime: parsedRange.endTime,
+          durationMinutes: parsedRange.durationMinutes,
+          currentLabel: cur?.label || 'Open',
+          newLabel: rawLabel,
+          newCategorySlug: cat,
+          newCategoryName: rawLabel,
+          notes: 'Imported from document',
+          isKitchenOverride: cat.includes('kitchen'),
+          reason: `Parsed ${DAYS[dayOfWeek].short} ${parsedRange.startTime}–${parsedRange.endTime}`,
+        });
       }
     }
   }
 
   return Array.from(changesByKey.values()).sort(
-    (a, b) => a.dayOfWeek - b.dayOfWeek || a.slotIndex - b.slotIndex
+    (a, b) =>
+      a.dayOfWeek - b.dayOfWeek ||
+      parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
   );
 }
 
@@ -364,7 +452,8 @@ function buildImportPrompt(extractedText = null) {
     'RULES:',
     '- Set newCategorySlug to a clean kebab-case slug matching the activity (e.g. "study", "deep-work", "gym", "calculus-ii"). Use "personal" only for Open/Free/Rest slots.',
     '- dayOfWeek is integer 0..6 (Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6).',
-    `- slotIndex is integer 0..11 (${slotList}).`,
+    '- Always output exact "startTime" and "endTime" in 24h "HH:MM" format (e.g. "07:30", "08:45", "14:15", "16:00") matching the document.',
+    `- Optional slotIndex (0..11) if it matches a standard slot (${slotList}), otherwise null.`,
     '- Skip empty or "Open" slots; only include slots that have an activity.',
     '- Optional: if the document marks certain days as flexible, include "proposedFlexDays": [int].',
     '',
@@ -372,7 +461,7 @@ function buildImportPrompt(extractedText = null) {
     '{',
     '  "summary": string,',
     '  "spokenReply": string,',
-    '  "proposedChanges": [{"dayOfWeek": int, "slotIndex": int, "newLabel": string, "newCategorySlug": string, "notes": string, "reason": string}]',
+    '  "proposedChanges": [{"dayOfWeek": int, "startTime": "HH:MM", "endTime": "HH:MM", "slotIndex": int|null, "newLabel": string, "newCategorySlug": string, "notes": string, "reason": string}]',
     '}',
   ];
   if (extractedText) {
@@ -388,10 +477,25 @@ function normalizeLlmProposedChanges(rawChanges, blocks) {
   for (const ch of Array.isArray(rawChanges) ? rawChanges : []) {
     if (!ch || typeof ch !== 'object') continue;
     const d = Number(ch.dayOfWeek);
-    const s = Number(ch.slotIndex);
     if (!Number.isInteger(d) || d < 0 || d > 6) continue;
-    if (!Number.isInteger(s) || s < 0 || s > 11) continue;
-    const key = `${d}-${s}`;
+
+    const rawSlot = ch.slotIndex;
+    const s =
+      rawSlot !== null && rawSlot !== undefined && Number.isInteger(Number(rawSlot)) && Number(rawSlot) >= 0 && Number(rawSlot) <= 11
+        ? Number(rawSlot)
+        : null;
+
+    let startTime = normalizeTimeHHMM(ch.startTime);
+    let endTime = normalizeTimeHHMM(ch.endTime);
+    if ((!startTime || !endTime) && s !== null) {
+      startTime = SLOTS[s].startTime;
+      endTime = SLOTS[s].endTime;
+    }
+    if (!startTime || !endTime) continue;
+    const dur = parseTimeToMinutes(endTime) - parseTimeToMinutes(startTime);
+    if (dur <= 0) continue;
+
+    const key = `${d}-${startTime}-${endTime}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
@@ -401,17 +505,20 @@ function normalizeLlmProposedChanges(rawChanges, blocks) {
       rawCat && rawCat.toLowerCase() !== 'personal'
         ? slugifyCategory(rawCat)
         : inferCategorySlug(newLabel);
-    const cur = byKey.get(key);
+    const cur = s !== null ? byKey.get(`${d}-${s}`) : null;
     valid.push({
       dayOfWeek: d,
       slotIndex: s,
+      startTime,
+      endTime,
+      durationMinutes: dur,
       currentLabel: cur?.label || 'Open',
       newLabel: newLabel || formatCategoryDisplayName(cat),
       newCategorySlug: cat,
       newCategoryName: newLabel || formatCategoryDisplayName(cat),
       notes: String(ch.notes || 'Imported from document').trim(),
       isKitchenOverride: cat.includes('kitchen'),
-      reason: String(ch.reason || `Imported ${DAYS[d].short} ${SLOTS[s].display}`).trim(),
+      reason: String(ch.reason || `Imported ${DAYS[d].short} ${startTime}–${endTime}`).trim(),
     });
   }
   return valid;
