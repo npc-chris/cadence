@@ -31,6 +31,7 @@ export default function SettingsSheet({
   categories = [],
   onUpdateSettings,
   onToggleFlexDay,
+  onCreateCategory,
   onTestApiKey,
   onEnableNotifications,
   onSendTestNotification,
@@ -45,6 +46,7 @@ export default function SettingsSheet({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
 
   useEffect(() => {
     if (visible) {
@@ -804,6 +806,71 @@ export default function SettingsSheet({
               ) : null}
             </View>
 
+            {/* Categories */}
+            <View style={styles.section}>
+              <Text style={[styles.sectionTitle, { color: theme.ink }]}>
+                Categories
+              </Text>
+              <Text style={[styles.helperText, { color: theme.inkSecondary }]}>
+                Categories are created automatically when you import a timetable or
+                use Gemma voice, and you can also add them here anytime.
+              </Text>
+              <View style={styles.catWrap}>
+                {categories.map((cat) => (
+                  <View
+                    key={cat.slug}
+                    style={[
+                      styles.catPill,
+                      { backgroundColor: theme.bg, borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={[styles.catDot, { backgroundColor: cat.color || theme.accent }]} />
+                    <Text style={[styles.catPillText, { color: theme.ink }]}>
+                      {cat.name}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              {typeof onCreateCategory === 'function' ? (
+                <View style={styles.catAddRow}>
+                  <TextInput
+                    value={newCategoryName}
+                    onChangeText={setNewCategoryName}
+                    placeholder="New category (e.g. Research, Gym)…"
+                    placeholderTextColor={theme.inkMuted}
+                    style={[
+                      styles.catAddInput,
+                      {
+                        backgroundColor: theme.bg,
+                        borderColor: theme.borderStrong,
+                        color: theme.ink,
+                      },
+                    ]}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      const clean = newCategoryName.trim();
+                      if (!clean) return;
+                      hapticSelection();
+                      const created = onCreateCategory(clean);
+                      setNewCategoryName('');
+                      if (onToast && created) {
+                        onToast(`Category "${created.name}" ready`);
+                      }
+                    }}
+                    style={[
+                      styles.catAddBtn,
+                      { backgroundColor: theme.primary, borderColor: theme.primary },
+                    ]}
+                  >
+                    <Text style={[styles.catAddBtnText, { color: theme.primaryInk }]}>
+                      + Add
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+
             {/* Pomodoro Durations */}
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: theme.ink }]}>
@@ -1141,5 +1208,53 @@ const styles = StyleSheet.create({
   voiceChipText: {
     fontSize: 12.5,
     fontWeight: '600',
+  },
+  catWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  catPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  catDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  catPillText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  catAddRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  catAddInput: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 16,
+  },
+  catAddBtn: {
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catAddBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 });

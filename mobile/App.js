@@ -76,6 +76,7 @@ function CadenceShell() {
     setActiveTab,
     updateSettings,
     toggleFlexDay,
+    ensureCategory,
     testApiKey,
     enableNotificationsAndSync,
     sendTestNotification,
@@ -327,6 +328,7 @@ function CadenceShell() {
           categories={categories}
           onUpdateSettings={updateSettings}
           onToggleFlexDay={toggleFlexDay}
+          onCreateCategory={ensureCategory}
           onTestApiKey={testApiKey}
           onEnableNotifications={enableNotificationsAndSync}
           onSendTestNotification={sendTestNotification}

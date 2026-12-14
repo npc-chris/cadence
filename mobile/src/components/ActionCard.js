@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -67,6 +67,22 @@ export default function ActionCard({
 }) {
   const reducedMotion = useReducedMotion();
   const appear = useSharedValue(reducedMotion ? 1 : 0);
+  const [editableChanges, setEditableChanges] = useState([]);
+  const [flexDaysDraft, setFlexDaysDraft] = useState([]);
+
+  useEffect(() => {
+    const rawFlex = Array.isArray(result?.proposedFlexDays) ? result.proposedFlexDays : [];
+    const flexSet = new Set(rawFlex);
+    setFlexDaysDraft(rawFlex);
+    const rawChanges = Array.isArray(result?.proposedChanges) ? result.proposedChanges : [];
+    setEditableChanges(
+      rawChanges.map((chg) => ({
+        ...chg,
+        isFlexible:
+          typeof chg.isFlexible === 'boolean' ? chg.isFlexible : flexSet.has(chg.dayOfWeek),
+      }))
+    );
+  }, [result]);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -92,16 +108,50 @@ export default function ActionCard({
 
   const isDark = theme.mode === 'dark';
   const meta = getIntentMeta(result.intent);
-  const changes = Array.isArray(result.proposedChanges) ? result.proposedChanges : [];
+  const changes = editableChanges;
   const tasks = Array.isArray(result.proposedTasks) ? result.proposedTasks : [];
   const timerAction = result.timerAction || null;
   const sessionAction = result.sessionAction || null;
   const swapAction = result.swapAction || null;
   const briefing = result.briefing || null;
   const proposedFlexDays = Array.isArray(result.proposedFlexDays)
-    ? result.proposedFlexDays
+    ? flexDaysDraft
     : null;
   const notificationPatch = result.notificationPatch || null;
+
+  const toggleDraftFlexDay = (dayIdx) => {
+    if (applied) return;
+    setFlexDaysDraft((prev) => {
+      const exists = prev.includes(dayIdx);
+      const nextDays = exists ? prev.filter((d) => d !== dayIdx) : [...prev, dayIdx].sort((a, b) => a - b);
+      setEditableChanges((prevChg) =>
+        prevChg.map((chg) =>
+          chg.dayOfWeek === dayIdx ? { ...chg, isFlexible: !exists } : chg
+        )
+      );
+      return nextDays;
+    });
+  };
+
+  const toggleChangeFlexible = (idx) => {
+    if (applied) return;
+    setEditableChanges((prev) =>
+      prev.map((chg, i) => (i === idx ? { ...chg, isFlexible: !chg.isFlexible } : chg))
+    );
+  };
+
+  const handleApplyPress = () => {
+    if (typeof onApply !== 'function') return;
+    if (changes.length > 0) {
+      onApply({
+        ...result,
+        proposedChanges: editableChanges,
+        proposedFlexDays: flexDaysDraft,
+      });
+    } else {
+      onApply(result);
+    }
+  };
 
   const hasAction =
     !applied &&
@@ -186,53 +236,122 @@ export default function ActionCard({
 
       {/* Rebalance / Block Changes Preview */}
       {changes.length > 0 ? (
-        <View style={[styles.sectionBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
-          {changes.map((chg, idx) => {
-            const nextCat = getCategory(chg.newCategorySlug);
-            const dayLabel = DAYS_SHORT[chg.dayOfWeek] || 'Day';
-            const timeLabel = findBlockTimeLabel(blocks, chg.dayOfWeek, chg.slotIndex);
-            return (
-              <View
-                key={`${chg.dayOfWeek}-${chg.slotIndex}-${idx}`}
-                style={[
-                  styles.diffRow,
-                  idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
-                ]}
-              >
-                <View style={[styles.catBar, { backgroundColor: nextCat.color }]} />
-                <View style={styles.diffBody}>
-                  <Text style={[styles.diffTime, { color: theme.inkSecondary }, TABULAR_NUMS]}>
-                    {dayLabel} · {timeLabel}
-                  </Text>
-                  <View style={styles.diffFlow}>
+        <View style={{ gap: 8 }}>
+          {/* Interactive Flex Days selector for uploads & rebalances */}
+          <View style={[styles.flexPickerBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+            <Text style={[styles.flexPickerLabel, { color: theme.inkSecondary }]}>
+              Flex Days (tap to toggle flexible vs. fixed days)
+            </Text>
+            <View style={styles.flexPickerRow}>
+              {DAYS_SHORT.map((shortName, dayIdx) => {
+                const active = flexDaysDraft.includes(dayIdx);
+                return (
+                  <Pressable
+                    key={shortName}
+                    onPress={() => toggleDraftFlexDay(dayIdx)}
+                    disabled={applied}
+                    style={[
+                      styles.flexDayChip,
+                      {
+                        backgroundColor: active ? theme.kitchenSoft : theme.surface,
+                        borderColor: active ? theme.kitchen : theme.border,
+                      },
+                    ]}
+                  >
                     <Text
-                      style={[styles.diffOld, { color: theme.inkMuted }]}
-                      numberOfLines={1}
+                      style={[
+                        styles.flexDayChipText,
+                        { color: active ? theme.kitchen : theme.inkSecondary },
+                      ]}
                     >
-                      {chg.currentLabel || 'Current block'}
+                      {shortName}
                     </Text>
-                    <Ionicons
-                      name="arrow-forward"
-                      size={13}
-                      color={theme.inkMuted}
-                      style={{ marginHorizontal: 5 }}
-                    />
-                    <Text
-                      style={[styles.diffNew, { color: theme.ink }]}
-                      numberOfLines={1}
-                    >
-                      {chg.newLabel || nextCat.name}
-                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={[styles.sectionBox, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
+            {changes.map((chg, idx) => {
+              const nextCat = getCategory(chg.newCategorySlug);
+              const dayLabel = DAYS_SHORT[chg.dayOfWeek] || 'Day';
+              const timeLabel =
+                chg.startTime && chg.endTime
+                  ? formatTimeRange(chg.startTime, chg.endTime)
+                  : findBlockTimeLabel(blocks, chg.dayOfWeek, chg.slotIndex);
+              const isFlex = Boolean(chg.isFlexible);
+              return (
+                <View
+                  key={`${chg.dayOfWeek}-${chg.startTime || chg.slotIndex}-${idx}`}
+                  style={[
+                    styles.diffRow,
+                    idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
+                  ]}
+                >
+                  <View style={[styles.catBar, { backgroundColor: nextCat.color }]} />
+                  <View style={styles.diffBody}>
+                    <View style={styles.diffHeaderRow}>
+                      <Text style={[styles.diffTime, { color: theme.inkSecondary }, TABULAR_NUMS]}>
+                        {dayLabel} · {timeLabel}
+                      </Text>
+                      <Pressable
+                        onPress={() => toggleChangeFlexible(idx)}
+                        disabled={applied}
+                        hitSlop={6}
+                        style={[
+                          styles.lockPill,
+                          {
+                            backgroundColor: isFlex ? theme.kitchenSoft : theme.surface,
+                            borderColor: isFlex ? theme.kitchen : theme.border,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={isFlex ? 'options-outline' : 'lock-closed-outline'}
+                          size={11}
+                          color={isFlex ? theme.kitchen : theme.inkSecondary}
+                        />
+                        <Text
+                          style={[
+                            styles.lockPillText,
+                            { color: isFlex ? theme.kitchen : theme.inkSecondary },
+                          ]}
+                        >
+                          {isFlex ? 'Flex' : 'Fixed'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.diffFlow}>
+                      <Text
+                        style={[styles.diffOld, { color: theme.inkMuted }]}
+                        numberOfLines={1}
+                      >
+                        {chg.currentLabel || 'Open'}
+                      </Text>
+                      <Ionicons
+                        name="arrow-forward"
+                        size={13}
+                        color={theme.inkMuted}
+                        style={{ marginHorizontal: 5 }}
+                      />
+                      <Text
+                        style={[styles.diffNew, { color: theme.ink }]}
+                        numberOfLines={1}
+                      >
+                        {chg.newLabel || nextCat.name}
+                      </Text>
+                    </View>
+                    {chg.reason ? (
+                      <Text style={[styles.diffReason, { color: theme.inkSecondary }]}>
+                        {chg.reason}
+                      </Text>
+                    ) : null}
                   </View>
-                  {chg.reason ? (
-                    <Text style={[styles.diffReason, { color: theme.inkSecondary }]}>
-                      {chg.reason}
-                    </Text>
-                  ) : null}
                 </View>
-              </View>
-            );
-          })}
+              );
+            })}
+          </View>
         </View>
       ) : null}
 
@@ -483,7 +602,7 @@ export default function ActionCard({
         <View style={styles.actionsRow}>
           {hasAction ? (
             <Pressable
-              onPress={onApply}
+              onPress={handleApplyPress}
               disabled={applying}
               accessibilityRole="button"
               style={({ pressed }) => [
@@ -606,6 +725,50 @@ const styles = StyleSheet.create({
   diffBody: {
     flex: 1,
     gap: 3,
+  },
+  diffHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  lockPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill || 999,
+    borderWidth: 1,
+  },
+  lockPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  flexPickerBox: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    padding: 10,
+    gap: 8,
+  },
+  flexPickerLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  flexPickerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  flexDayChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  flexDayChipText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   diffTime: {
     fontSize: 12,

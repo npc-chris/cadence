@@ -30,6 +30,7 @@ import {
 } from '../src/services/gemmaStudio.js';
 
 import {
+  detectFlexDaysFromText,
   importTimetableFromDocument,
   parseOfflineTimetableText,
 } from '../src/services/timetableImporter.js';
@@ -606,6 +607,35 @@ test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text
   assert.equal(changes[1].newLabel, 'Compilers Lab');
 });
 
+test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and fixed/flex block flags', () => {
+  const csv = [
+    'Time,Mon,Fri (Flex),Sat ~',
+    '9:00am - 10:30am,Algorithms (Fixed),Study,Chores (Fixed)',
+    '2:00pm - 3:00pm,Deep Work ~,Review,',
+  ].join('\n');
+
+  const flexDays = detectFlexDaysFromText(csv);
+  assert.deepEqual(flexDays, [4, 5]);
+
+  const changes = parseOfflineTimetableText(csv);
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '09:00');
+  const monAfternoon = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '14:00');
+  const friMorning = changes.find((c) => c.dayOfWeek === 4 && c.startTime === '09:00');
+  const satMorning = changes.find((c) => c.dayOfWeek === 5 && c.startTime === '09:00');
+
+  assert.equal(monMorning.newLabel, 'Algorithms');
+  assert.equal(monMorning.isFlexible, false);
+
+  assert.equal(monAfternoon.newLabel, 'Deep Work');
+  assert.equal(monAfternoon.isFlexible, true);
+
+  assert.equal(friMorning.newLabel, 'Study');
+  assert.equal(friMorning.isFlexible, true);
+
+  assert.equal(satMorning.newLabel, 'Chores');
+  assert.equal(satMorning.isFlexible, false);
+});
+
 test('processVoiceCommand seamlessly falls back offline when Google AI Studio errors', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({
@@ -802,6 +832,35 @@ test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text
   assert.equal(changes[1].endTime, '11:45');
   assert.equal(changes[1].durationMinutes, 90);
   assert.equal(changes[1].newLabel, 'Compilers Lab');
+});
+
+test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and fixed/flex block flags', () => {
+  const csv = [
+    'Time,Mon,Fri (Flex),Sat ~',
+    '9:00am - 10:30am,Algorithms (Fixed),Study,Chores (Fixed)',
+    '2:00pm - 3:00pm,Deep Work ~,Review,',
+  ].join('\n');
+
+  const flexDays = detectFlexDaysFromText(csv);
+  assert.deepEqual(flexDays, [4, 5]);
+
+  const changes = parseOfflineTimetableText(csv);
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '09:00');
+  const monAfternoon = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '14:00');
+  const friMorning = changes.find((c) => c.dayOfWeek === 4 && c.startTime === '09:00');
+  const satMorning = changes.find((c) => c.dayOfWeek === 5 && c.startTime === '09:00');
+
+  assert.equal(monMorning.newLabel, 'Algorithms');
+  assert.equal(monMorning.isFlexible, false);
+
+  assert.equal(monAfternoon.newLabel, 'Deep Work');
+  assert.equal(monAfternoon.isFlexible, true);
+
+  assert.equal(friMorning.newLabel, 'Study');
+  assert.equal(friMorning.isFlexible, true);
+
+  assert.equal(satMorning.newLabel, 'Chores');
+  assert.equal(satMorning.isFlexible, false);
 });
 
 test('transcribeAudioWithAIStudio posts inlineData to gemini-3.8-flash and returns clean transcript', async () => {
@@ -1020,6 +1079,35 @@ test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text
   assert.equal(changes[1].newLabel, 'Compilers Lab');
 });
 
+test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and fixed/flex block flags', () => {
+  const csv = [
+    'Time,Mon,Fri (Flex),Sat ~',
+    '9:00am - 10:30am,Algorithms (Fixed),Study,Chores (Fixed)',
+    '2:00pm - 3:00pm,Deep Work ~,Review,',
+  ].join('\n');
+
+  const flexDays = detectFlexDaysFromText(csv);
+  assert.deepEqual(flexDays, [4, 5]);
+
+  const changes = parseOfflineTimetableText(csv);
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '09:00');
+  const monAfternoon = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '14:00');
+  const friMorning = changes.find((c) => c.dayOfWeek === 4 && c.startTime === '09:00');
+  const satMorning = changes.find((c) => c.dayOfWeek === 5 && c.startTime === '09:00');
+
+  assert.equal(monMorning.newLabel, 'Algorithms');
+  assert.equal(monMorning.isFlexible, false);
+
+  assert.equal(monAfternoon.newLabel, 'Deep Work');
+  assert.equal(monAfternoon.isFlexible, true);
+
+  assert.equal(friMorning.newLabel, 'Study');
+  assert.equal(friMorning.isFlexible, true);
+
+  assert.equal(satMorning.newLabel, 'Chores');
+  assert.equal(satMorning.isFlexible, false);
+});
+
 test('testGoogleAIStudioKey pings selected Gemma model with maxOutputTokens=16', async () => {
   const originalFetch = globalThis.fetch;
   let capturedBody = null;
@@ -1212,6 +1300,35 @@ test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text
   assert.equal(changes[1].endTime, '11:45');
   assert.equal(changes[1].durationMinutes, 90);
   assert.equal(changes[1].newLabel, 'Compilers Lab');
+});
+
+test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and fixed/flex block flags', () => {
+  const csv = [
+    'Time,Mon,Fri (Flex),Sat ~',
+    '9:00am - 10:30am,Algorithms (Fixed),Study,Chores (Fixed)',
+    '2:00pm - 3:00pm,Deep Work ~,Review,',
+  ].join('\n');
+
+  const flexDays = detectFlexDaysFromText(csv);
+  assert.deepEqual(flexDays, [4, 5]);
+
+  const changes = parseOfflineTimetableText(csv);
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '09:00');
+  const monAfternoon = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '14:00');
+  const friMorning = changes.find((c) => c.dayOfWeek === 4 && c.startTime === '09:00');
+  const satMorning = changes.find((c) => c.dayOfWeek === 5 && c.startTime === '09:00');
+
+  assert.equal(monMorning.newLabel, 'Algorithms');
+  assert.equal(monMorning.isFlexible, false);
+
+  assert.equal(monAfternoon.newLabel, 'Deep Work');
+  assert.equal(monAfternoon.isFlexible, true);
+
+  assert.equal(friMorning.newLabel, 'Study');
+  assert.equal(friMorning.isFlexible, true);
+
+  assert.equal(satMorning.newLabel, 'Chores');
+  assert.equal(satMorning.isFlexible, false);
 });
 
 test('extractJsonObject handles raw JSON, markdown fences, and surrounding prose', () => {
@@ -1460,6 +1577,35 @@ test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text
   assert.equal(changes[1].endTime, '11:45');
   assert.equal(changes[1].durationMinutes, 90);
   assert.equal(changes[1].newLabel, 'Compilers Lab');
+});
+
+test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and fixed/flex block flags', () => {
+  const csv = [
+    'Time,Mon,Fri (Flex),Sat ~',
+    '9:00am - 10:30am,Algorithms (Fixed),Study,Chores (Fixed)',
+    '2:00pm - 3:00pm,Deep Work ~,Review,',
+  ].join('\n');
+
+  const flexDays = detectFlexDaysFromText(csv);
+  assert.deepEqual(flexDays, [4, 5]);
+
+  const changes = parseOfflineTimetableText(csv);
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '09:00');
+  const monAfternoon = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '14:00');
+  const friMorning = changes.find((c) => c.dayOfWeek === 4 && c.startTime === '09:00');
+  const satMorning = changes.find((c) => c.dayOfWeek === 5 && c.startTime === '09:00');
+
+  assert.equal(monMorning.newLabel, 'Algorithms');
+  assert.equal(monMorning.isFlexible, false);
+
+  assert.equal(monAfternoon.newLabel, 'Deep Work');
+  assert.equal(monAfternoon.isFlexible, true);
+
+  assert.equal(friMorning.newLabel, 'Study');
+  assert.equal(friMorning.isFlexible, true);
+
+  assert.equal(satMorning.newLabel, 'Chores');
+  assert.equal(satMorning.isFlexible, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -1733,6 +1879,35 @@ test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text
   assert.equal(changes[1].newLabel, 'Compilers Lab');
 });
 
+test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and fixed/flex block flags', () => {
+  const csv = [
+    'Time,Mon,Fri (Flex),Sat ~',
+    '9:00am - 10:30am,Algorithms (Fixed),Study,Chores (Fixed)',
+    '2:00pm - 3:00pm,Deep Work ~,Review,',
+  ].join('\n');
+
+  const flexDays = detectFlexDaysFromText(csv);
+  assert.deepEqual(flexDays, [4, 5]);
+
+  const changes = parseOfflineTimetableText(csv);
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '09:00');
+  const monAfternoon = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '14:00');
+  const friMorning = changes.find((c) => c.dayOfWeek === 4 && c.startTime === '09:00');
+  const satMorning = changes.find((c) => c.dayOfWeek === 5 && c.startTime === '09:00');
+
+  assert.equal(monMorning.newLabel, 'Algorithms');
+  assert.equal(monMorning.isFlexible, false);
+
+  assert.equal(monAfternoon.newLabel, 'Deep Work');
+  assert.equal(monAfternoon.isFlexible, true);
+
+  assert.equal(friMorning.newLabel, 'Study');
+  assert.equal(friMorning.isFlexible, true);
+
+  assert.equal(satMorning.newLabel, 'Chores');
+  assert.equal(satMorning.isFlexible, false);
+});
+
 test('importTimetableFromDocument uses Gemma 4 for CSV when useGemma+apiKey are set, and falls back offline otherwise', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
@@ -1974,4 +2149,33 @@ test('parseOfflineTimetableText preserves exact custom time ranges from CSV/text
   assert.equal(changes[1].endTime, '11:45');
   assert.equal(changes[1].durationMinutes, 90);
   assert.equal(changes[1].newLabel, 'Compilers Lab');
+});
+
+test('detectFlexDaysFromText and parseOfflineTimetableText extract flex days and fixed/flex block flags', () => {
+  const csv = [
+    'Time,Mon,Fri (Flex),Sat ~',
+    '9:00am - 10:30am,Algorithms (Fixed),Study,Chores (Fixed)',
+    '2:00pm - 3:00pm,Deep Work ~,Review,',
+  ].join('\n');
+
+  const flexDays = detectFlexDaysFromText(csv);
+  assert.deepEqual(flexDays, [4, 5]);
+
+  const changes = parseOfflineTimetableText(csv);
+  const monMorning = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '09:00');
+  const monAfternoon = changes.find((c) => c.dayOfWeek === 0 && c.startTime === '14:00');
+  const friMorning = changes.find((c) => c.dayOfWeek === 4 && c.startTime === '09:00');
+  const satMorning = changes.find((c) => c.dayOfWeek === 5 && c.startTime === '09:00');
+
+  assert.equal(monMorning.newLabel, 'Algorithms');
+  assert.equal(monMorning.isFlexible, false);
+
+  assert.equal(monAfternoon.newLabel, 'Deep Work');
+  assert.equal(monAfternoon.isFlexible, true);
+
+  assert.equal(friMorning.newLabel, 'Study');
+  assert.equal(friMorning.isFlexible, true);
+
+  assert.equal(satMorning.newLabel, 'Chores');
+  assert.equal(satMorning.isFlexible, false);
 });

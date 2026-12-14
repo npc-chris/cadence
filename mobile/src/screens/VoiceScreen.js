@@ -591,11 +591,15 @@ export default function VoiceScreen({
     }
   };
 
-  const handleApplyAction = async () => {
-    if (!commandResult || applying) return;
+  const handleApplyAction = async (overrideResult) => {
+    const targetResult =
+      overrideResult && typeof overrideResult === 'object' && overrideResult.intent
+        ? overrideResult
+        : commandResult;
+    if (!targetResult || applying) return;
     setApplying(true);
     try {
-      const confirmation = await executeCommandResult(commandResult);
+      const confirmation = await executeCommandResult(targetResult);
       hapticSuccess();
       const msg =
         typeof confirmation === 'string' && confirmation
@@ -605,7 +609,7 @@ export default function VoiceScreen({
       setAppliedMessage(msg);
       if (onToast) onToast(msg);
 
-      if (commandResult.intent === 'start_timer') {
+      if (targetResult.intent === 'start_timer') {
         setActiveTab('focus');
       }
     } catch (err) {

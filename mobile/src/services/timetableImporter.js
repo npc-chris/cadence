@@ -182,6 +182,9 @@ function detectDayIndex(token) {
   const clean = String(token || '')
     .trim()
     .toLowerCase()
+    .replace(/\((?:flex|flexible|fixed|core)\)/g, '')
+    .replace(/\[(?:flex|flexible|fixed|core)\]/g, '')
+    .replace(/\b(?:flex|flexible|fixed|core)\b/g, '')
     .replace(/[^a-z]/g, '');
   return DAY_ALIASES[clean] ?? null;
 }
@@ -335,6 +338,69 @@ function isSkippableCell(label) {
   return !lower || lower === '-' || lower === '—' || lower === 'n/a' || lower === 'none' || lower === 'open';
 }
 
+function parseFlexAndLabel(rawText, defaultFlex = false) {
+  let text = String(rawText || '').trim();
+  let isFlexible = Boolean(defaultFlex);
+
+  if (/(\((?:flex|flexible)\)|\[(?:flex|flexible)\]|~$|\s~$|^~)/i.test(text)) {
+    isFlexible = true;
+    text = text
+      .replace(/\((?:flex|flexible)\)/gi, '')
+      .replace(/\[(?:flex|flexible)\]/gi, '')
+      .replace(/~/g, '')
+      .trim();
+  } else if (/(\((?:fixed|core)\)|\[(?:fixed|core)\]|🔒)/i.test(text)) {
+    isFlexible = false;
+    text = text
+      .replace(/\((?:fixed|core)\)/gi, '')
+      .replace(/\[(?:fixed|core)\]/gi, '')
+      .replace(/🔒/g, '')
+      .trim();
+  }
+
+  return { label: text, isFlexible };
+}
+
+export function detectFlexDaysFromText(text) {
+  const flexDays = new Set();
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    const delimiter = line.includes('|')
+      ? '|'
+      : line.includes('\t')
+      ? '\t'
+      : line.includes(',')
+      ? ','
+      : null;
+    if (delimiter) {
+      const cells = splitDelimitedRow(line, delimiter);
+      const dayMatches = cells.filter((c) => detectDayIndex(c) !== null);
+      if (dayMatches.length >= 2) {
+        cells.forEach((cell) => {
+          const d = detectDayIndex(cell);
+          if (d !== null && /(\bflex\b|\bflexible\b|~|\*)/i.test(cell)) {
+            flexDays.add(d);
+          }
+        });
+      }
+    }
+    const lineFlex = line.match(
+      /^flex(?:ible)?\s*days?\s*[:\-]\s*(.+)$/i
+    );
+    if (lineFlex) {
+      lineFlex[1].split(/[,;\s]+/).forEach((tok) => {
+        const d = detectDayIndex(tok);
+        if (d !== null) flexDays.add(d);
+      });
+    }
+  }
+  return Array.from(flexDays).sort((a, b) => a - b);
+}
+
 /**
  * Deterministic offline parser for CSV, TSV, pipe-delimited tables, and day+time lines.
  * Preserves exact custom startTime & endTime ranges.
@@ -349,6 +415,7 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
   const changesByKey = new Map();
 
   let headerDayColumns = null; // Map colIndex -> dayOfWeek (0..6)
+  const detectedFlexDays = new Set(detectFlexDaysFromText(text));
 
   for (const line of lines) {
     const delimiter = line.includes('|')
@@ -375,7 +442,10 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
         const parsedRange = parseTimeRangeExact(cells[0]);
         if (parsedRange) {
           for (const [colIdx, dayOfWeek] of headerDayColumns.entries()) {
-            const rawLabel = (cells[colIdx] || '').trim();
+            const { label: rawLabel, isFlexible } = parseFlexAndLabel(
+              cells[colIdx] || '',
+              detectedFlexDays.has(dayOfWeek)
+            );
             if (isSkippableCell(rawLabel)) continue;
             const cat = inferCategorySlug(rawLabel);
             const cur =
@@ -394,6 +464,7 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
               newCategorySlug: cat,
               newCategoryName: rawLabel,
               notes: 'Imported from document',
+              isFlexible,
               isKitchenOverride: cat.includes('kitchen'),
               reason: `Mapped ${DAYS[dayOfWeek].short} ${parsedRange.startTime}–${parsedRange.endTime}`,
             });
@@ -410,7 +481,10 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
     if (lineMatch) {
       const dayOfWeek = detectDayIndex(lineMatch[1]);
       const parsedRange = parseTimeRangeExact(lineMatch[2]);
-      const rawLabel = lineMatch[3].trim();
+      const { label: rawLabel, isFlexible } = parseFlexAndLabel(
+        lineMatch[3],
+        dayOfWeek !== null ? detectedFlexDays.has(dayOfWeek) : false
+      );
       if (dayOfWeek !== null && parsedRange && !isSkippableCell(rawLabel)) {
         const cat = inferCategorySlug(rawLabel);
         const cur =
@@ -429,6 +503,7 @@ export function parseOfflineTimetableText(text, currentBlocks = []) {
           newCategorySlug: cat,
           newCategoryName: rawLabel,
           notes: 'Imported from document',
+          isFlexible,
           isKitchenOverride: cat.includes('kitchen'),
           reason: `Parsed ${DAYS[dayOfWeek].short} ${parsedRange.startTime}–${parsedRange.endTime}`,
         });
@@ -455,13 +530,15 @@ function buildImportPrompt(extractedText = null) {
     '- Always output exact "startTime" and "endTime" in 24h "HH:MM" format (e.g. "07:30", "08:45", "14:15", "16:00") matching the document.',
     `- Optional slotIndex (0..11) if it matches a standard slot (${slotList}), otherwise null.`,
     '- Skip empty or "Open" slots; only include slots that have an activity.',
+    '- Set "isFlexible": true if the slot or day is marked flexible (e.g. "(Flex)", "~", "optional"), otherwise false (fixed/core).',
     '- Optional: if the document marks certain days as flexible, include "proposedFlexDays": [int].',
     '',
     'JSON SCHEMA:',
     '{',
     '  "summary": string,',
     '  "spokenReply": string,',
-    '  "proposedChanges": [{"dayOfWeek": int, "startTime": "HH:MM", "endTime": "HH:MM", "slotIndex": int|null, "newLabel": string, "newCategorySlug": string, "notes": string, "reason": string}]',
+    '  "proposedFlexDays": [int],',
+    '  "proposedChanges": [{"dayOfWeek": int, "startTime": "HH:MM", "endTime": "HH:MM", "slotIndex": int|null, "newLabel": string, "newCategorySlug": string, "isFlexible": boolean, "notes": string, "reason": string}]',
     '}',
   ];
   if (extractedText) {
@@ -517,6 +594,7 @@ function normalizeLlmProposedChanges(rawChanges, blocks) {
       newCategorySlug: cat,
       newCategoryName: newLabel || formatCategoryDisplayName(cat),
       notes: String(ch.notes || 'Imported from document').trim(),
+      ...(typeof ch.isFlexible === 'boolean' ? { isFlexible: ch.isFlexible } : {}),
       isKitchenOverride: cat.includes('kitchen'),
       reason: String(ch.reason || `Imported ${DAYS[d].short} ${startTime}–${endTime}`).trim(),
     });
@@ -644,6 +722,11 @@ export async function importTimetableFromDocument({
       });
       const proposedChanges = normalizeLlmProposedChanges(json.proposedChanges, blocks);
       if (proposedChanges.length > 0) {
+        const proposedFlexDays = Array.isArray(json.proposedFlexDays)
+          ? json.proposedFlexDays
+              .filter((d) => Number.isInteger(Number(d)) && Number(d) >= 0 && Number(d) <= 6)
+              .map(Number)
+          : undefined;
         const summary =
           json.summary ||
           `Extracted ${proposedChanges.length} timetable block${proposedChanges.length === 1 ? '' : 's'} from ${fileName}.`;
@@ -654,6 +737,7 @@ export async function importTimetableFromDocument({
           latencyMs: Date.now() - t0,
           transcript: `Imported ${fileName}`,
           proposedChanges,
+          ...(proposedFlexDays ? { proposedFlexDays } : {}),
           requiresConfirmation: true,
           summary,
           spokenReply: json.spokenReply || summary,
@@ -665,6 +749,7 @@ export async function importTimetableFromDocument({
   }
 
   const proposedChanges = parseOfflineTimetableText(extractedText, blocks);
+  const detectedFlex = detectFlexDaysFromText(extractedText);
   const summary =
     proposedChanges.length > 0
       ? `Parsed ${proposedChanges.length} timetable block${proposedChanges.length === 1 ? '' : 's'} from ${fileName}.`
@@ -677,6 +762,7 @@ export async function importTimetableFromDocument({
     latencyMs: Date.now() - t0,
     transcript: `Imported ${fileName}`,
     proposedChanges,
+    ...(detectedFlex.length > 0 ? { proposedFlexDays: detectedFlex } : {}),
     requiresConfirmation: proposedChanges.length > 0,
     summary,
     spokenReply: summary,
