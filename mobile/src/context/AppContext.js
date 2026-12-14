@@ -948,6 +948,38 @@ export function AppProvider({ children }) {
     [applyBlockChanges, addMultipleTasks, startTimer, logFocusSession, swapBlocks]
   );
 
+  const applySyncedWorkspace = useCallback(
+    (decoded) => {
+      if (!decoded || !decoded.ok) return { blockCount: 0, taskCount: 0 };
+      if (Array.isArray(decoded.blocks) && decoded.blocks.length === 84) {
+        commitBlocksWithUndo(decoded.blocks, null);
+      }
+      let addedTasks = 0;
+      if (Array.isArray(decoded.tasks) && decoded.tasks.length > 0) {
+        setTasks((prev) => {
+          const existingTitles = new Set(
+            prev.map((t) => String(t.title || '').trim().toLowerCase())
+          );
+          const fresh = decoded.tasks.filter(
+            (t) => !existingTitles.has(String(t.title || '').trim().toLowerCase())
+          );
+          addedTasks = fresh.length;
+          const next = [...fresh, ...prev];
+          saveStateSlice('tasks', next);
+          return next;
+        });
+      }
+      if (decoded.settingsPatch && Object.keys(decoded.settingsPatch).length > 0) {
+        updateSettings(decoded.settingsPatch);
+      }
+      return {
+        blockCount: decoded.summary?.blockCount || 0,
+        taskCount: addedTasks,
+      };
+    },
+    [commitBlocksWithUndo, updateSettings]
+  );
+
   const value = useMemo(
     () => ({
       // State
@@ -1018,6 +1050,7 @@ export function AppProvider({ children }) {
       runVoiceTextCommand,
       runVoiceAudioCommand,
       importTimetableFile,
+      applySyncedWorkspace,
       executeCommandResult,
     }),
     [
@@ -1061,6 +1094,7 @@ export function AppProvider({ children }) {
       runVoiceTextCommand,
       runVoiceAudioCommand,
       importTimetableFile,
+      applySyncedWorkspace,
       executeCommandResult,
     ]
   );

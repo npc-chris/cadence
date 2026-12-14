@@ -22,6 +22,7 @@ import FocusScreen from './src/screens/FocusScreen';
 import TasksScreen from './src/screens/TasksScreen';
 import InsightsScreen from './src/screens/InsightsScreen';
 import SettingsSheet from './src/components/SettingsSheet';
+import QrSyncSheet from './src/components/QrSyncSheet';
 import {
   RADIUS,
   getTheme,
@@ -65,6 +66,8 @@ const TABS = [
 function CadenceShell() {
   const {
     ready,
+    blocks,
+    tasks,
     settings,
     activeTab,
     timer,
@@ -73,11 +76,14 @@ function CadenceShell() {
     testApiKey,
     enableNotificationsAndSync,
     sendTestNotification,
+    applySyncedWorkspace,
     resetDefaultTimetable,
   } = useApp();
 
   const insets = useSafeAreaInsets();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [initialSyncToken, setInitialSyncToken] = useState('');
   const [toastMessage, setToastMessage] = useState('');
   const [prefillPrompt, setPrefillPrompt] = useState('');
   const [pendingImportResult, setPendingImportResult] = useState(null);
@@ -94,6 +100,22 @@ function CadenceShell() {
       setToastMessage('');
     }, 2600);
   }, []);
+
+  useEffect(() => {
+    if (!ready || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const syncToken = params.get('sync') || params.get('d');
+      if (syncToken) {
+        setInitialSyncToken(syncToken);
+        setSyncOpen(true);
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    } catch {
+      // Ignore invalid URL query
+    }
+  }, [ready]);
 
   useEffect(() => {
     return () => {
@@ -180,6 +202,10 @@ function CadenceShell() {
               onToast={showToast}
               onVoiceRebalance={handleVoiceRebalance}
               onImportResult={handleImportResult}
+              onOpenSync={() => {
+                setInitialSyncToken('');
+                setSyncOpen(true);
+              }}
             />
           ) : activeTab === 'focus' ? (
             <FocusScreen theme={theme} onToast={showToast} />
@@ -290,7 +316,28 @@ function CadenceShell() {
           onTestApiKey={testApiKey}
           onEnableNotifications={enableNotificationsAndSync}
           onSendTestNotification={sendTestNotification}
+          onOpenSync={() => {
+            setSettingsOpen(false);
+            setInitialSyncToken('');
+            setSyncOpen(true);
+          }}
           onResetTimetable={resetDefaultTimetable}
+          onToast={showToast}
+          theme={theme}
+        />
+
+        {/* Cross-Device QR Sync Modal */}
+        <QrSyncSheet
+          visible={syncOpen}
+          initialToken={initialSyncToken}
+          onClose={() => {
+            setSyncOpen(false);
+            setInitialSyncToken('');
+          }}
+          blocks={blocks}
+          tasks={tasks}
+          settings={settings}
+          onApplySync={applySyncedWorkspace}
           onToast={showToast}
           theme={theme}
         />

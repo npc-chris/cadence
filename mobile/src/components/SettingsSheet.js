@@ -32,6 +32,7 @@ export default function SettingsSheet({
   onTestApiKey,
   onEnableNotifications,
   onSendTestNotification,
+  onOpenSync,
   onResetTimetable,
   onToast,
   theme,
@@ -662,6 +663,28 @@ export default function SettingsSheet({
                   Send Test Notification
                 </Text>
               </Pressable>
+
+              {onOpenSync ? (
+                <Pressable
+                  onPress={() => {
+                    hapticLight();
+                    onOpenSync();
+                  }}
+                  style={({ pressed }) => [
+                    styles.resetBtn,
+                    {
+                      backgroundColor: theme.surfaceAlt,
+                      borderColor: theme.border,
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                    },
+                  ]}
+                >
+                  <Ionicons name="qr-code-outline" size={16} color={theme.accent} />
+                  <Text style={[styles.resetBtnText, { color: theme.ink }]}>
+                    Sync Web &amp; Mobile (QR Code)
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
 
             {/* Pomodoro Durations */}

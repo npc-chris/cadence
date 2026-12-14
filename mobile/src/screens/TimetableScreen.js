@@ -34,6 +34,7 @@ export default function TimetableScreen({
   onToast,
   onVoiceRebalance,
   onImportResult,
+  onOpenSync,
 }) {
   const {
     blocks,
@@ -210,6 +211,28 @@ export default function TimetableScreen({
         </View>
 
         <View style={styles.headerRight}>
+          {onOpenSync ? (
+            <Pressable
+              onPress={() => {
+                hapticLight();
+                onOpenSync();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Sync with QR code"
+              style={({ pressed }) => [
+                styles.undoBtn,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  transform: [{ scale: pressed ? 0.96 : 1 }],
+                },
+              ]}
+            >
+              <Ionicons name="qr-code-outline" size={16} color={theme.ink} />
+              <Text style={[styles.undoBtnText, { color: theme.ink }]}>Sync</Text>
+            </Pressable>
+          ) : null}
+
           <Pressable
             onPress={handleImportPress}
             disabled={importing}

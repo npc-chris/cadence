@@ -31,6 +31,12 @@ import {
   parseOfflineTimetableText,
 } from '../src/services/timetableImporter.js';
 
+import {
+  decodeSyncPayload,
+  encodeSyncPayload,
+  generateQrMatrix,
+} from '../src/services/qrSync.js';
+
 // ---------------------------------------------------------------------------
 // 1. Seed Data, Timetable Integrity & Analytics
 // ---------------------------------------------------------------------------
@@ -400,6 +406,74 @@ test('processVoiceCommand calls Google AI Studio Gemma 4 with x-goog-api-key, pa
   }
 });
 
+// ---------------------------------------------------------------------------
+// 5. QR Sync Encoder / Decoder & Matrix Generation
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload round-trip blocks, tasks, and optional API key', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0].label = 'Deep Study';
+  blocks[0].categorySlug = 'study';
+  blocks[4].label = 'Kitchen Duty';
+  blocks[4].categorySlug = 'kitchen';
+  blocks[4].isKitchenOverride = true;
+
+  const tasks = [
+    {
+      id: 't1',
+      title: 'Finish Chapter 3',
+      categorySlug: 'fyp',
+      status: 'todo',
+      priority: 'high',
+      estimateMinutes: 60,
+      dueDate: '2026-12-20',
+      scheduledDay: 0,
+      scheduledSlot: 4,
+    },
+  ];
+
+  const encodedWithoutKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretShouldNotLeak' },
+    includeApiKey: false,
+  });
+
+  assert.ok(encodedWithoutKey.code.startsWith('CADENCE1:'));
+  assert.ok(encodedWithoutKey.url.includes('?sync='));
+  assert.equal(encodedWithoutKey.blockCount, 2);
+  assert.equal(encodedWithoutKey.taskCount, 1);
+  assert.equal(encodedWithoutKey.includesApiKey, false);
+
+  const decodedFromUrl = decodeSyncPayload(encodedWithoutKey.url);
+  assert.equal(decodedFromUrl.ok, true);
+  assert.equal(decodedFromUrl.blocks.length, 84);
+  assert.equal(decodedFromUrl.blocks[0].label, 'Deep Study');
+  assert.equal(decodedFromUrl.blocks[4].isKitchenOverride, true);
+  assert.equal(decodedFromUrl.tasks.length, 1);
+  assert.equal(decodedFromUrl.tasks[0].title, 'Finish Chapter 3');
+  assert.equal(decodedFromUrl.summary.hasApiKey, false);
+  assert.equal(decodedFromUrl.settingsPatch.apiKey, undefined);
+
+  const encodedWithKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretIncluded' },
+    includeApiKey: true,
+  });
+  const decodedFromCode = decodeSyncPayload(encodedWithKey.code);
+  assert.equal(decodedFromCode.summary.hasApiKey, true);
+  assert.equal(decodedFromCode.settingsPatch.apiKey, 'AIzaSecretIncluded');
+});
+
+test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
+  const { size, rows } = generateQrMatrix('https://cadence.app/?sync=test123');
+  assert.ok(size >= 21);
+  assert.equal(rows.length, size);
+  assert.equal(rows[0].length, size);
+  assert.equal(typeof rows[0][0], 'boolean');
+});
+
 test('processVoiceCommand seamlessly falls back offline when Google AI Studio errors', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({
@@ -429,6 +503,74 @@ test('processVoiceCommand seamlessly falls back offline when Google AI Studio er
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 5. QR Sync Encoder / Decoder & Matrix Generation
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload round-trip blocks, tasks, and optional API key', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0].label = 'Deep Study';
+  blocks[0].categorySlug = 'study';
+  blocks[4].label = 'Kitchen Duty';
+  blocks[4].categorySlug = 'kitchen';
+  blocks[4].isKitchenOverride = true;
+
+  const tasks = [
+    {
+      id: 't1',
+      title: 'Finish Chapter 3',
+      categorySlug: 'fyp',
+      status: 'todo',
+      priority: 'high',
+      estimateMinutes: 60,
+      dueDate: '2026-12-20',
+      scheduledDay: 0,
+      scheduledSlot: 4,
+    },
+  ];
+
+  const encodedWithoutKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretShouldNotLeak' },
+    includeApiKey: false,
+  });
+
+  assert.ok(encodedWithoutKey.code.startsWith('CADENCE1:'));
+  assert.ok(encodedWithoutKey.url.includes('?sync='));
+  assert.equal(encodedWithoutKey.blockCount, 2);
+  assert.equal(encodedWithoutKey.taskCount, 1);
+  assert.equal(encodedWithoutKey.includesApiKey, false);
+
+  const decodedFromUrl = decodeSyncPayload(encodedWithoutKey.url);
+  assert.equal(decodedFromUrl.ok, true);
+  assert.equal(decodedFromUrl.blocks.length, 84);
+  assert.equal(decodedFromUrl.blocks[0].label, 'Deep Study');
+  assert.equal(decodedFromUrl.blocks[4].isKitchenOverride, true);
+  assert.equal(decodedFromUrl.tasks.length, 1);
+  assert.equal(decodedFromUrl.tasks[0].title, 'Finish Chapter 3');
+  assert.equal(decodedFromUrl.summary.hasApiKey, false);
+  assert.equal(decodedFromUrl.settingsPatch.apiKey, undefined);
+
+  const encodedWithKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretIncluded' },
+    includeApiKey: true,
+  });
+  const decodedFromCode = decodeSyncPayload(encodedWithKey.code);
+  assert.equal(decodedFromCode.summary.hasApiKey, true);
+  assert.equal(decodedFromCode.settingsPatch.apiKey, 'AIzaSecretIncluded');
+});
+
+test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
+  const { size, rows } = generateQrMatrix('https://cadence.app/?sync=test123');
+  assert.ok(size >= 21);
+  assert.equal(rows.length, size);
+  assert.equal(rows[0].length, size);
+  assert.equal(typeof rows[0][0], 'boolean');
 });
 
 test('transcribeAudioWithAIStudio posts inlineData to gemini-2.5-flash and returns clean transcript', async () => {
@@ -480,6 +622,74 @@ test('transcribeAudioWithAIStudio posts inlineData to gemini-2.5-flash and retur
   }
 });
 
+// ---------------------------------------------------------------------------
+// 5. QR Sync Encoder / Decoder & Matrix Generation
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload round-trip blocks, tasks, and optional API key', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0].label = 'Deep Study';
+  blocks[0].categorySlug = 'study';
+  blocks[4].label = 'Kitchen Duty';
+  blocks[4].categorySlug = 'kitchen';
+  blocks[4].isKitchenOverride = true;
+
+  const tasks = [
+    {
+      id: 't1',
+      title: 'Finish Chapter 3',
+      categorySlug: 'fyp',
+      status: 'todo',
+      priority: 'high',
+      estimateMinutes: 60,
+      dueDate: '2026-12-20',
+      scheduledDay: 0,
+      scheduledSlot: 4,
+    },
+  ];
+
+  const encodedWithoutKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretShouldNotLeak' },
+    includeApiKey: false,
+  });
+
+  assert.ok(encodedWithoutKey.code.startsWith('CADENCE1:'));
+  assert.ok(encodedWithoutKey.url.includes('?sync='));
+  assert.equal(encodedWithoutKey.blockCount, 2);
+  assert.equal(encodedWithoutKey.taskCount, 1);
+  assert.equal(encodedWithoutKey.includesApiKey, false);
+
+  const decodedFromUrl = decodeSyncPayload(encodedWithoutKey.url);
+  assert.equal(decodedFromUrl.ok, true);
+  assert.equal(decodedFromUrl.blocks.length, 84);
+  assert.equal(decodedFromUrl.blocks[0].label, 'Deep Study');
+  assert.equal(decodedFromUrl.blocks[4].isKitchenOverride, true);
+  assert.equal(decodedFromUrl.tasks.length, 1);
+  assert.equal(decodedFromUrl.tasks[0].title, 'Finish Chapter 3');
+  assert.equal(decodedFromUrl.summary.hasApiKey, false);
+  assert.equal(decodedFromUrl.settingsPatch.apiKey, undefined);
+
+  const encodedWithKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretIncluded' },
+    includeApiKey: true,
+  });
+  const decodedFromCode = decodeSyncPayload(encodedWithKey.code);
+  assert.equal(decodedFromCode.summary.hasApiKey, true);
+  assert.equal(decodedFromCode.settingsPatch.apiKey, 'AIzaSecretIncluded');
+});
+
+test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
+  const { size, rows } = generateQrMatrix('https://cadence.app/?sync=test123');
+  assert.ok(size >= 21);
+  assert.equal(rows.length, size);
+  assert.equal(rows[0].length, size);
+  assert.equal(typeof rows[0][0], 'boolean');
+});
+
 test('testGoogleAIStudioKey pings selected Gemma model with maxOutputTokens=16', async () => {
   const originalFetch = globalThis.fetch;
   let capturedBody = null;
@@ -505,6 +715,74 @@ test('testGoogleAIStudioKey pings selected Gemma model with maxOutputTokens=16',
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 5. QR Sync Encoder / Decoder & Matrix Generation
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload round-trip blocks, tasks, and optional API key', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0].label = 'Deep Study';
+  blocks[0].categorySlug = 'study';
+  blocks[4].label = 'Kitchen Duty';
+  blocks[4].categorySlug = 'kitchen';
+  blocks[4].isKitchenOverride = true;
+
+  const tasks = [
+    {
+      id: 't1',
+      title: 'Finish Chapter 3',
+      categorySlug: 'fyp',
+      status: 'todo',
+      priority: 'high',
+      estimateMinutes: 60,
+      dueDate: '2026-12-20',
+      scheduledDay: 0,
+      scheduledSlot: 4,
+    },
+  ];
+
+  const encodedWithoutKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretShouldNotLeak' },
+    includeApiKey: false,
+  });
+
+  assert.ok(encodedWithoutKey.code.startsWith('CADENCE1:'));
+  assert.ok(encodedWithoutKey.url.includes('?sync='));
+  assert.equal(encodedWithoutKey.blockCount, 2);
+  assert.equal(encodedWithoutKey.taskCount, 1);
+  assert.equal(encodedWithoutKey.includesApiKey, false);
+
+  const decodedFromUrl = decodeSyncPayload(encodedWithoutKey.url);
+  assert.equal(decodedFromUrl.ok, true);
+  assert.equal(decodedFromUrl.blocks.length, 84);
+  assert.equal(decodedFromUrl.blocks[0].label, 'Deep Study');
+  assert.equal(decodedFromUrl.blocks[4].isKitchenOverride, true);
+  assert.equal(decodedFromUrl.tasks.length, 1);
+  assert.equal(decodedFromUrl.tasks[0].title, 'Finish Chapter 3');
+  assert.equal(decodedFromUrl.summary.hasApiKey, false);
+  assert.equal(decodedFromUrl.settingsPatch.apiKey, undefined);
+
+  const encodedWithKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretIncluded' },
+    includeApiKey: true,
+  });
+  const decodedFromCode = decodeSyncPayload(encodedWithKey.code);
+  assert.equal(decodedFromCode.summary.hasApiKey, true);
+  assert.equal(decodedFromCode.settingsPatch.apiKey, 'AIzaSecretIncluded');
+});
+
+test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
+  const { size, rows } = generateQrMatrix('https://cadence.app/?sync=test123');
+  assert.ok(size >= 21);
+  assert.equal(rows.length, size);
+  assert.equal(rows[0].length, size);
+  assert.equal(typeof rows[0][0], 'boolean');
 });
 
 test('extractJsonObject handles raw JSON, markdown fences, and surrounding prose', () => {
@@ -586,6 +864,74 @@ test('synthesizeSpeechWithAIStudio calls gemini-2.5-flash-preview-tts and conver
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 5. QR Sync Encoder / Decoder & Matrix Generation
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload round-trip blocks, tasks, and optional API key', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0].label = 'Deep Study';
+  blocks[0].categorySlug = 'study';
+  blocks[4].label = 'Kitchen Duty';
+  blocks[4].categorySlug = 'kitchen';
+  blocks[4].isKitchenOverride = true;
+
+  const tasks = [
+    {
+      id: 't1',
+      title: 'Finish Chapter 3',
+      categorySlug: 'fyp',
+      status: 'todo',
+      priority: 'high',
+      estimateMinutes: 60,
+      dueDate: '2026-12-20',
+      scheduledDay: 0,
+      scheduledSlot: 4,
+    },
+  ];
+
+  const encodedWithoutKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretShouldNotLeak' },
+    includeApiKey: false,
+  });
+
+  assert.ok(encodedWithoutKey.code.startsWith('CADENCE1:'));
+  assert.ok(encodedWithoutKey.url.includes('?sync='));
+  assert.equal(encodedWithoutKey.blockCount, 2);
+  assert.equal(encodedWithoutKey.taskCount, 1);
+  assert.equal(encodedWithoutKey.includesApiKey, false);
+
+  const decodedFromUrl = decodeSyncPayload(encodedWithoutKey.url);
+  assert.equal(decodedFromUrl.ok, true);
+  assert.equal(decodedFromUrl.blocks.length, 84);
+  assert.equal(decodedFromUrl.blocks[0].label, 'Deep Study');
+  assert.equal(decodedFromUrl.blocks[4].isKitchenOverride, true);
+  assert.equal(decodedFromUrl.tasks.length, 1);
+  assert.equal(decodedFromUrl.tasks[0].title, 'Finish Chapter 3');
+  assert.equal(decodedFromUrl.summary.hasApiKey, false);
+  assert.equal(decodedFromUrl.settingsPatch.apiKey, undefined);
+
+  const encodedWithKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretIncluded' },
+    includeApiKey: true,
+  });
+  const decodedFromCode = decodeSyncPayload(encodedWithKey.code);
+  assert.equal(decodedFromCode.summary.hasApiKey, true);
+  assert.equal(decodedFromCode.settingsPatch.apiKey, 'AIzaSecretIncluded');
+});
+
+test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
+  const { size, rows } = generateQrMatrix('https://cadence.app/?sync=test123');
+  assert.ok(size >= 21);
+  assert.equal(rows.length, size);
+  assert.equal(rows[0].length, size);
+  assert.equal(typeof rows[0][0], 'boolean');
 });
 
 // ---------------------------------------------------------------------------
@@ -692,6 +1038,74 @@ test('importTimetableFromDocument sends PDF inlineData to gemini-2.5-flash and r
   }
 });
 
+// ---------------------------------------------------------------------------
+// 5. QR Sync Encoder / Decoder & Matrix Generation
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload round-trip blocks, tasks, and optional API key', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0].label = 'Deep Study';
+  blocks[0].categorySlug = 'study';
+  blocks[4].label = 'Kitchen Duty';
+  blocks[4].categorySlug = 'kitchen';
+  blocks[4].isKitchenOverride = true;
+
+  const tasks = [
+    {
+      id: 't1',
+      title: 'Finish Chapter 3',
+      categorySlug: 'fyp',
+      status: 'todo',
+      priority: 'high',
+      estimateMinutes: 60,
+      dueDate: '2026-12-20',
+      scheduledDay: 0,
+      scheduledSlot: 4,
+    },
+  ];
+
+  const encodedWithoutKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretShouldNotLeak' },
+    includeApiKey: false,
+  });
+
+  assert.ok(encodedWithoutKey.code.startsWith('CADENCE1:'));
+  assert.ok(encodedWithoutKey.url.includes('?sync='));
+  assert.equal(encodedWithoutKey.blockCount, 2);
+  assert.equal(encodedWithoutKey.taskCount, 1);
+  assert.equal(encodedWithoutKey.includesApiKey, false);
+
+  const decodedFromUrl = decodeSyncPayload(encodedWithoutKey.url);
+  assert.equal(decodedFromUrl.ok, true);
+  assert.equal(decodedFromUrl.blocks.length, 84);
+  assert.equal(decodedFromUrl.blocks[0].label, 'Deep Study');
+  assert.equal(decodedFromUrl.blocks[4].isKitchenOverride, true);
+  assert.equal(decodedFromUrl.tasks.length, 1);
+  assert.equal(decodedFromUrl.tasks[0].title, 'Finish Chapter 3');
+  assert.equal(decodedFromUrl.summary.hasApiKey, false);
+  assert.equal(decodedFromUrl.settingsPatch.apiKey, undefined);
+
+  const encodedWithKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretIncluded' },
+    includeApiKey: true,
+  });
+  const decodedFromCode = decodeSyncPayload(encodedWithKey.code);
+  assert.equal(decodedFromCode.summary.hasApiKey, true);
+  assert.equal(decodedFromCode.settingsPatch.apiKey, 'AIzaSecretIncluded');
+});
+
+test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
+  const { size, rows } = generateQrMatrix('https://cadence.app/?sync=test123');
+  assert.ok(size >= 21);
+  assert.equal(rows.length, size);
+  assert.equal(rows[0].length, size);
+  assert.equal(typeof rows[0][0], 'boolean');
+});
+
 test('importTimetableFromDocument uses Gemma 4 for CSV when useGemma+apiKey are set, and falls back offline otherwise', async () => {
   const originalFetch = globalThis.fetch;
   let capturedUrl = '';
@@ -766,4 +1180,72 @@ test('importTimetableFromDocument uses Gemma 4 for CSV when useGemma+apiKey are 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 5. QR Sync Encoder / Decoder & Matrix Generation
+// ---------------------------------------------------------------------------
+
+test('encodeSyncPayload and decodeSyncPayload round-trip blocks, tasks, and optional API key', () => {
+  const blocks = createDefaultBlocks();
+  blocks[0].label = 'Deep Study';
+  blocks[0].categorySlug = 'study';
+  blocks[4].label = 'Kitchen Duty';
+  blocks[4].categorySlug = 'kitchen';
+  blocks[4].isKitchenOverride = true;
+
+  const tasks = [
+    {
+      id: 't1',
+      title: 'Finish Chapter 3',
+      categorySlug: 'fyp',
+      status: 'todo',
+      priority: 'high',
+      estimateMinutes: 60,
+      dueDate: '2026-12-20',
+      scheduledDay: 0,
+      scheduledSlot: 4,
+    },
+  ];
+
+  const encodedWithoutKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretShouldNotLeak' },
+    includeApiKey: false,
+  });
+
+  assert.ok(encodedWithoutKey.code.startsWith('CADENCE1:'));
+  assert.ok(encodedWithoutKey.url.includes('?sync='));
+  assert.equal(encodedWithoutKey.blockCount, 2);
+  assert.equal(encodedWithoutKey.taskCount, 1);
+  assert.equal(encodedWithoutKey.includesApiKey, false);
+
+  const decodedFromUrl = decodeSyncPayload(encodedWithoutKey.url);
+  assert.equal(decodedFromUrl.ok, true);
+  assert.equal(decodedFromUrl.blocks.length, 84);
+  assert.equal(decodedFromUrl.blocks[0].label, 'Deep Study');
+  assert.equal(decodedFromUrl.blocks[4].isKitchenOverride, true);
+  assert.equal(decodedFromUrl.tasks.length, 1);
+  assert.equal(decodedFromUrl.tasks[0].title, 'Finish Chapter 3');
+  assert.equal(decodedFromUrl.summary.hasApiKey, false);
+  assert.equal(decodedFromUrl.settingsPatch.apiKey, undefined);
+
+  const encodedWithKey = encodeSyncPayload({
+    blocks,
+    tasks,
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'AIzaSecretIncluded' },
+    includeApiKey: true,
+  });
+  const decodedFromCode = decodeSyncPayload(encodedWithKey.code);
+  assert.equal(decodedFromCode.summary.hasApiKey, true);
+  assert.equal(decodedFromCode.settingsPatch.apiKey, 'AIzaSecretIncluded');
+});
+
+test('generateQrMatrix produces a square boolean matrix for sync URLs', () => {
+  const { size, rows } = generateQrMatrix('https://cadence.app/?sync=test123');
+  assert.ok(size >= 21);
+  assert.equal(rows.length, size);
+  assert.equal(rows[0].length, size);
+  assert.equal(typeof rows[0][0], 'boolean');
 });
