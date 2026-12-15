@@ -97,7 +97,7 @@ export default function FocusScreen({ theme, onToast }) {
       pauseTimer();
       return;
     }
-    if (elapsedSeconds > 0 && secondsLeft > 0) {
+    if (elapsedSeconds > 0 && (mode === 'stopwatch' || secondsLeft > 0)) {
       resumeTimer();
       return;
     }
