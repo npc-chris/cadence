@@ -4,6 +4,7 @@ import {
   Text,
   Pressable,
   Platform,
+  KeyboardAvoidingView,
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
@@ -175,12 +176,39 @@ function CadenceShell() {
   }
 
   const bottomPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 8 : 6);
+  const [webViewportHeight, setWebViewportHeight] = useState(() =>
+    Platform.OS === 'web' && typeof window !== 'undefined' && window.visualViewport
+      ? Math.round(window.visualViewport.height)
+      : null
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return undefined;
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (meta) {
+      const cur = meta.getAttribute('content') || '';
+      if (!cur.includes('interactive-widget=resizes-content')) {
+        meta.setAttribute(
+          'content',
+          cur ? `${cur}, interactive-widget=resizes-content` : 'width=device-width, initial-scale=1, interactive-widget=resizes-content'
+        );
+      }
+    }
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return undefined;
+    const onResize = () => {
+      setWebViewportHeight(Math.round(vv.height));
+    };
+    vv.addEventListener('resize', onResize);
+    return () => vv.removeEventListener('resize', onResize);
+  }, []);
 
   return (
     <View
       style={[
         styles.outerFrame,
         { backgroundColor: Platform.OS === 'web' ? theme.outerBg : theme.bg },
+        webViewportHeight ? { height: webViewportHeight, maxHeight: webViewportHeight } : null,
       ]}
     >
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -195,6 +223,10 @@ function CadenceShell() {
           },
         ]}
       >
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
         {/* Active Screen (instant peer switch — zero tab slide) */}
         <View style={styles.screenHost}>
           {activeTab === 'voice' ? (
@@ -232,6 +264,7 @@ function CadenceShell() {
             />
           )}
         </View>
+        </KeyboardAvoidingView>
 
         {/* Global Transient Toast Banner */}
         {toastMessage ? (

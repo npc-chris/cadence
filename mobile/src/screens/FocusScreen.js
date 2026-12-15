@@ -65,7 +65,7 @@ export default function FocusScreen({ theme, onToast }) {
 
   const activeCategorySlug =
     timer?.categorySlug || currentBlock?.categorySlug || 'study';
-  const activeCat = getCategory(activeCategorySlug);
+  const activeCat = getCategory(activeCategorySlug, categories);
 
   const activeTasks = useMemo(() => {
     return (tasks || []).filter((t) => t.status !== 'done');

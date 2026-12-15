@@ -23,6 +23,7 @@ import {
   createDefaultBlocks,
   createStarterTasks,
   findFixedBlockConflict,
+  getCategoryBySlug,
   getCurrentBlockInfo,
   getTodayDateKey,
   normalizeTimeHHMM,
@@ -861,7 +862,7 @@ export function AppProvider({ children }) {
       });
 
       if (mode !== 'stopwatch' && targetSeconds > 0 && curSettings.notificationsEnabled) {
-        const cat = getCategoryBySlug(catSlug);
+        const cat = getCategoryBySlug(catSlug, stateRef.current.categories);
         scheduleTimerCompletionNotification(targetSeconds, cat.name).catch(() => {});
       }
     },
@@ -874,6 +875,8 @@ export function AppProvider({ children }) {
   }, []);
 
   const resumeTimer = useCallback(() => {
+    let notifySeconds = 0;
+    let notifyCatSlug = 'study';
     setTimer((prev) => {
       const nextSeconds =
         prev.mode !== 'stopwatch' && prev.secondsLeft <= 0
@@ -884,8 +887,8 @@ export function AppProvider({ children }) {
         nextSeconds > 0 &&
         stateRef.current.settings.notificationsEnabled
       ) {
-        const cat = getCategoryBySlug(prev.categorySlug);
-        scheduleTimerCompletionNotification(nextSeconds, cat.name).catch(() => {});
+        notifySeconds = nextSeconds;
+        notifyCatSlug = prev.categorySlug;
       }
       if (prev.mode !== 'stopwatch' && prev.secondsLeft <= 0) {
         return {
@@ -897,6 +900,10 @@ export function AppProvider({ children }) {
       }
       return { ...prev, running: true };
     });
+    if (notifySeconds > 0) {
+      const cat = getCategoryBySlug(notifyCatSlug, stateRef.current.categories);
+      scheduleTimerCompletionNotification(notifySeconds, cat.name).catch(() => {});
+    }
   }, []);
 
   const resetTimer = useCallback(() => {

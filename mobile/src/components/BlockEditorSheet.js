@@ -159,7 +159,7 @@ export default function BlockEditorSheet({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[styles.backdrop, { backgroundColor: theme.overlay }]}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
