@@ -166,16 +166,6 @@ function CadenceShell() {
     setPendingImportResult(null);
   }, []);
 
-  if (!ready) {
-    return (
-      <View style={[styles.loadingRoot, { backgroundColor: theme.bg }]}>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
-        <ActivityIndicator size="small" color={theme.accent} />
-      </View>
-    );
-  }
-
-  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 8 : 6);
   const [webViewportHeight, setWebViewportHeight] = useState(() =>
     Platform.OS === 'web' && typeof window !== 'undefined' && window.visualViewport
       ? Math.round(window.visualViewport.height)
@@ -202,6 +192,17 @@ function CadenceShell() {
     vv.addEventListener('resize', onResize);
     return () => vv.removeEventListener('resize', onResize);
   }, []);
+
+  if (!ready) {
+    return (
+      <View style={[styles.loadingRoot, { backgroundColor: theme.bg }]}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <ActivityIndicator size="small" color={theme.accent} />
+      </View>
+    );
+  }
+
+  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 8 : 6);
 
   return (
     <View
